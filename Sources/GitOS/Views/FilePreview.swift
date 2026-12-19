@@ -182,13 +182,10 @@ private struct JSONPreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if versions.before != nil && versions.after != nil {
-                Picker("Version", selection: $showBefore) {
-                    Text("After").tag(false)
-                    Text("Before").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 180)
+                SegmentedControl(title: "Version", selection: $showBefore,
+                                 options: [(false, "After"), (true, "Before")])
+                    .labelsHidden()
+                    .frame(width: 180)
             }
             if let data {
                 let text = String(decoding: data, as: UTF8.self)

@@ -200,4 +200,186 @@ struct AppStateTests {
     @Test func savedClientIDWins() {
         #expect(AppState.clientID(saved: "Ov23custom") == "Ov23custom")
     }
+
+    @Test func repoRefWithoutIsPinnedDecodesUnpinned() throws {
+        let id = UUID()
+        let json = #"{"id":"\#(id.uuidString)","path":"/tmp/git-os"}"#
+        let repo = try JSONDecoder().decode(RepoRef.self, from: Data(json.utf8))
+        #expect(repo.id == id)
+        #expect(!repo.isPinned)
+    }
+
+    @Test func sidebarGroupingDecodesWithFallback() throws {
+        let decode = { (json: String) in try JSONDecoder().decode(Preferences.self, from: Data(json.utf8)) }
+        #expect(try decode(#"{}"#).sidebarGrouping == .account)
+        #expect(try decode(#"{"sidebarGrouping":"unknown"}"#).sidebarGrouping == .account)
+        #expect(try decode(#"{"sidebarGrouping":"folder"}"#).sidebarGrouping == .folder)
+        #expect(try decode(#"{"sidebarGrouping":"none"}"#).sidebarGrouping == .none)
+    }
+
+    @Test func sidebarSectionsGroupPinAndFilter() {
+        let personal = Account(githubID: 1, login: "dhunu", displayName: "Dhunu", label: "Personal",
+                               commitName: "Dhunu", commitEmail: "d@example.com")
+        let work = Account(githubID: 2, login: "angel", displayName: "Angel", label: "Work",
+                           commitName: "Angel", commitEmail: "a@example.com")
+        let r1 = RepoRef(path: "/Users/test/Personal/git-os", isPinned: true)
+        let r2 = RepoRef(path: "/Users/test/Personal/clearline")
+        let r3 = RepoRef(path: "/Users/test/Developer/server")
+        let r4 = RepoRef(path: "/Users/test/Other/misc")
+
+        let resolver: (RepoRef) -> Account? = { repo in
+            if repo.path.contains("/Personal/") { return personal }
+            if repo.path.contains("/Developer/") { return work }
+            return nil
+        }
+
+        // Account grouping puts pinned first, then accounts in order, then No Account.
+        let byAccount = AppState.buildSidebarSections(
+            repos: [r1, r2, r3, r4], accounts: [personal, work],
+            grouping: .account, searchQuery: "", resolveAccount: resolver
+        )
+        #expect(byAccount.map(\.id) == ["pinned", "account-\(personal.id.uuidString)", "account-\(work.id.uuidString)", "account-none"])
+        #expect(byAccount[0].repos == [r1])
+        #expect(byAccount[1].repos == [r2])
+        #expect(byAccount[2].repos == [r3])
+        #expect(byAccount[3].repos == [r4])
+
+        // Folder grouping sorts parent folders alphabetically and excludes pinned from folder groups.
+        let byFolder = AppState.buildSidebarSections(
+            repos: [r1, r2, r3, r4], accounts: [personal, work],
+            grouping: .folder, searchQuery: "", resolveAccount: resolver
+        )
+        #expect(byFolder.map(\.id) == [
+            "pinned",
+            "folder-/Users/test/Developer",
+            "folder-/Users/test/Other",
+            "folder-/Users/test/Personal"
+        ])
+        #expect(byFolder[3].repos == [r2])
+
+        // Search matches repo name, path, and account login/label.
+        let searchByAccount = AppState.buildSidebarSections(
+            repos: [r1, r2, r3, r4], accounts: [personal, work],
+            grouping: .none, searchQuery: "Work", resolveAccount: resolver
+        )
+        #expect(searchByAccount.count == 1)
+        #expect(searchByAccount[0].repos == [r3])
+
+        let searchPinned = AppState.buildSidebarSections(
+            repos: [r1, r2, r3, r4], accounts: [personal, work],
+            grouping: .account, searchQuery: "git-os", resolveAccount: resolver
+        )
+        #expect(searchPinned.count == 1)
+        #expect(searchPinned[0].id == "pinned")
+    }
+
+    @Test func customFoldersGroupAndFilterRepos() {
+        let folder = RepoFolder(name: "Client Work")
+        let r1 = RepoRef(path: "/Users/test/Personal/a", customFolderID: folder.id)
+        let r2 = RepoRef(path: "/Users/test/Personal/b")
+        let r3 = RepoRef(path: "/Users/test/Personal/c", isPinned: true, customFolderID: folder.id)
+
+        let sections = AppState.buildSidebarSections(
+            repos: [r1, r2, r3], accounts: [], customFolders: [folder],
+            grouping: .none, searchQuery: "", resolveAccount: { _ in nil }
+        )
+        #expect(sections.map(\.id) == ["pinned", "custom-\(folder.id.uuidString)", "all"])
+        #expect(sections[0].repos == [r3])
+        #expect(sections[1].repos == [r1])
+        #expect(sections[2].repos == [r2])
+
+        // Empty custom folder still shows when not searching.
+        let emptyFolder = RepoFolder(name: "Empty")
+        let withEmpty = AppState.buildSidebarSections(
+            repos: [r2], accounts: [], customFolders: [emptyFolder],
+            grouping: .none, searchQuery: "", resolveAccount: { _ in nil }
+        )
+        #expect(withEmpty.map(\.id) == ["custom-\(emptyFolder.id.uuidString)", "all"])
+    }
+
+    @Test func sidebarStatusFilterMatchesDirtySyncAndIssues() {
+        let dirty = RepoRef(path: "/tmp/dirty")
+        let synced = RepoRef(path: "/tmp/synced")
+        let behind = RepoRef(path: "/tmp/behind")
+        let errored = RepoRef(path: "/tmp/errored")
+        let missing = RepoRef(path: "/tmp/missing")
+
+        let summaries: [RepoRef.ID: RepoSummary] = [
+            dirty.id: RepoSummary(branch: "main", ahead: 0, behind: 0, changes: 3),
+            synced.id: RepoSummary(branch: "main", ahead: 0, behind: 0, changes: 0),
+            behind.id: RepoSummary(branch: "main", ahead: 1, behind: 2, changes: 0),
+            errored.id: RepoSummary(branch: "main", fetchError: "Repository not found"),
+        ]
+        let repos = [dirty, synced, behind, errored, missing]
+        let exists: (RepoRef) -> Bool = { $0.id != missing.id }
+
+        let dirtySections = AppState.buildSidebarSections(
+            repos: repos, accounts: [], grouping: .none, searchQuery: "",
+            statusFilter: .dirty, summaries: summaries, existsOnDisk: exists, resolveAccount: { _ in nil }
+        )
+        #expect(dirtySections.flatMap(\.repos) == [dirty])
+
+        let syncSections = AppState.buildSidebarSections(
+            repos: repos, accounts: [], grouping: .none, searchQuery: "",
+            statusFilter: .aheadBehind, summaries: summaries, existsOnDisk: exists, resolveAccount: { _ in nil }
+        )
+        #expect(syncSections.flatMap(\.repos) == [behind])
+
+        let issueSections = AppState.buildSidebarSections(
+            repos: repos, accounts: [], grouping: .none, searchQuery: "",
+            statusFilter: .issues, summaries: summaries, existsOnDisk: exists, resolveAccount: { _ in nil }
+        )
+        #expect(issueSections.flatMap(\.repos) == [errored, missing])
+    }
+
+    @Test func cloneOwnerParsesHTTPSAndSSHURLs() {
+        #expect(CloneSheet.githubOwner(from: "https://github.com/AV-Builds-HQ/clearline.git") == "AV-Builds-HQ")
+        #expect(CloneSheet.githubOwner(from: "git@github.com:Dhunu/gitOS.git") == "Dhunu")
+        #expect(CloneSheet.githubOwner(from: "https://gitlab.com/org/repo.git") == nil)
+    }
+
+    @Test func discoverRepositoriesFindsNewReposAndSkipsIgnoredFolders() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("gitos-scan-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+
+        let repoA = root.appendingPathComponent("alpha")
+        let repoB = root.appendingPathComponent("nested/beta")
+        let existingRepo = root.appendingPathComponent("already-added")
+        let ignoredRepo = root.appendingPathComponent("node_modules/ignored")
+
+        for dir in [repoA, repoB, existingRepo, ignoredRepo] {
+            try fm.createDirectory(at: dir.appendingPathComponent(".git"), withIntermediateDirectories: true)
+        }
+
+        let found = AppState.discoverRepositories(in: root, existingPaths: [existingRepo.standardizedFileURL.path])
+        #expect(found.map(\.lastPathComponent) == ["alpha", "beta"])
+    }
+
+    @Test func repoHealthInspectDetectsMergedBranches() async throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("gitos-health-\(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        try await Git.run(["init", "-b", "main"], in: dir)
+        try await Git.run(["config", "user.email", "test@example.com"], in: dir)
+        try await Git.run(["config", "user.name", "Test"], in: dir)
+        try "hello".write(to: dir.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+        try await Git.run(["add", "."], in: dir)
+        try await Git.run(["commit", "-m", "init"], in: dir)
+
+        // Create a merged feature branch and an unmerged one.
+        try await Git.run(["checkout", "-b", "feature/merged"], in: dir)
+        try await Git.run(["checkout", "main"], in: dir)
+        try await Git.run(["checkout", "-b", "feature/wip"], in: dir)
+        try "wip".write(to: dir.appendingPathComponent("wip.txt"), atomically: true, encoding: .utf8)
+        try await Git.run(["add", "."], in: dir)
+        try await Git.run(["commit", "-m", "wip"], in: dir)
+        try await Git.run(["checkout", "main"], in: dir)
+
+        let report = await RepoHealthView.inspect(RepoRef(path: dir.path))
+        #expect(!report.missingOnDisk)
+        #expect(report.mergedBranches == ["feature/merged"])
+    }
 }

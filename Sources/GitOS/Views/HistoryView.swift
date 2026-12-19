@@ -3,6 +3,8 @@ import SwiftUI
 struct HistoryView: View {
     @Bindable var model: RepoModel
     @State private var rebaseCommits: [Commit]?
+    @State private var hoveredCommitID: Commit.ID?
+    @Namespace private var commitSelectionPill
     @Environment(\.focusMode) private var focusMode
 
     private var selectedCommit: Commit? {
@@ -32,48 +34,72 @@ struct HistoryView: View {
     }
 
     private var commitList: some View {
-        List(selection: $model.selectedCommitID) {
-            ForEach(Array(model.commits.enumerated()), id: \.element.id) { index, commit in
-            CommitRow(commit: commit, graph: index < model.graph.count ? model.graph[index] : nil)
-                .tag(commit.id)
-                .listRowInsets(EdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 8))
-                .contextMenu {
-                    Button("Interactive Rebase from Here…") {
-                        if Licensing.shared.require(.rebase) { startRebase(from: commit) }
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(Array(model.commits.enumerated()), id: \.element.id) { index, commit in
+                    let isSelected = model.selectedCommitID == commit.id
+                    let isHovering = hoveredCommitID == commit.id
+                    CommitRow(
+                        commit: commit,
+                        graph: index < model.graph.count ? model.graph[index] : nil,
+                        isSelected: isSelected,
+                        isHovering: isHovering,
+                        selectionNamespace: commitSelectionPill
+                    )
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                            model.selectedCommitID = commit.id
+                        }
                     }
-                    Divider()
-                    Button("Copy SHA") { copy(commit.sha) }
-                    if let web = model.primaryRemote?.webURL {
-                        Button("View on GitHub") {
-                            NSWorkspace.shared.open(web.appendingPathComponent("commit/\(commit.sha)"))
+                    .onHover { hoveredCommitID = $0 ? commit.id : (hoveredCommitID == commit.id ? nil : hoveredCommitID) }
+                    .contextMenu {
+                        Button("Interactive Rebase from Here…") {
+                            if Licensing.shared.require(.rebase) { startRebase(from: commit) }
+                        }
+                        Divider()
+                        Button("Copy SHA") { copy(commit.sha) }
+                        if let web = model.primaryRemote?.webURL {
+                            Button("View on GitHub") {
+                                NSWorkspace.shared.open(web.appendingPathComponent("commit/\(commit.sha)"))
+                            }
                         }
                     }
                 }
             }
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.canvas)
         .safeAreaInset(edge: .top, spacing: 0) {
-            HStack {
+            HStack(spacing: 8) {
                 Toggle("All branches", isOn: $model.showAllBranches)
                     .toggleStyle(.switch)
                     .controlSize(.mini)
                 Spacer()
                 Text("\(model.commits.count)\(model.hasMoreHistory ? "+" : "") commits")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption.monospacedDigit().weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.primary.opacity(0.05), in: Capsule())
                 if model.hasMoreHistory {
                     Button("Load More") { Task { await model.loadMoreHistory() } }
                         .buttonStyle(.borderless)
-                        .font(.caption)
+                        .font(.caption.weight(.medium))
                 }
             }
-            .padding(.horizontal, 12).padding(.vertical, 6)
+            .padding(.horizontal, 12).padding(.vertical, 8)
             .background(Theme.panel)
         }
         .overlay {
             if model.commits.isEmpty {
                 ContentUnavailableView("No Commits Yet", systemImage: "clock")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .canvasList()
         .frame(minWidth: 280, idealWidth: 360, maxWidth: 560)
     }
 
@@ -81,8 +107,8 @@ struct HistoryView: View {
     private var detail: some View {
         if let commit = selectedCommit {
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .firstTextBaseline) {
                             Text(commit.subject).font(.title3.weight(.semibold)).textSelection(.enabled)
                             Spacer()
@@ -115,20 +141,33 @@ struct HistoryView: View {
                         if Licensing.shared.isPro { ReviewPanel(model: model, target: .commit(commit.sha)) }
                     }
                     .padding(14)
+                    .modernCard(cornerRadius: 12)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 12)
 
                     ForEach(model.commitDiffs) { diff in
-                        Divider()
-                        HStack {
-                            Text(diff.path).font(.headline)
-                            if let old = diff.oldPath { Text("← \(old)").foregroundStyle(.secondary) }
-                            Spacer()
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack {
+                                Text(diff.path).font(.system(size: 13.5, weight: .semibold))
+                                if let old = diff.oldPath { Text("← \(old)").foregroundStyle(.secondary) }
+                                Spacer()
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(Theme.panel)
+                            Divider()
+                            CommitFileContent(model: model, sha: commit.sha, diff: diff)
                         }
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(Theme.panel)
-                        CommitFileContent(model: model, sha: commit.sha, diff: diff)
+                        .clipShape(RoundedRectangle(cornerRadius: 11))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 11)
+                                .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5)
+                        )
+                        .padding(.horizontal, 14)
                     }
                 }
+                .padding(.bottom, 14)
             }
+            .background(Theme.canvas)
         } else {
             ContentUnavailableView("Select a Commit", systemImage: "clock.arrow.circlepath")
         }
@@ -164,15 +203,28 @@ struct HistoryView: View {
 private struct CommitRow: View {
     let commit: Commit
     let graph: GraphRow?
+    let isSelected: Bool
+    let isHovering: Bool
+    let selectionNamespace: Namespace.ID
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             if let graph {
                 GraphCell(row: graph, isMerge: commit.parents.count > 1)
             }
             details
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .modernCard(
+                    isSelected: isSelected,
+                    isHovering: isHovering,
+                    cornerRadius: 10,
+                    pillID: "commitPill",
+                    namespace: selectionNamespace
+                )
+                .padding(.vertical, 2.5)
         }
-        .frame(height: 44)
+        .frame(height: 54)
     }
 
     private var details: some View {

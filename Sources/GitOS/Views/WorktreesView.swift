@@ -5,39 +5,51 @@ struct WorktreesView: View {
     let model: RepoModel
     @State private var showingAdd = false
     @State private var pendingRemoval: Worktree?
+    @State private var hoveredPath: String?
 
     var body: some View {
-        List(model.worktrees) { tree in
-            HStack(spacing: 10) {
-                Image(systemName: tree.isMain ? "folder.fill" : "folder")
-                    .foregroundStyle(tree.isMain ? Theme.accent : .secondary)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(tree.name).font(.headline)
-                        if tree.isMain { badge("main") }
-                        if tree.isLocked { badge("locked") }
-                        if tree.isPrunable { badge("missing") }
-                        if tree.path == model.repo.url.path { badge("this window") }
+        ScrollView {
+            VStack(spacing: 8) {
+                ForEach(model.worktrees) { tree in
+                    let isCurrent = tree.path == model.repo.url.path
+                    let isHovering = hoveredPath == tree.path
+                    HStack(spacing: 12) {
+                        Image(systemName: tree.isMain ? "folder.fill" : "folder")
+                            .font(.system(size: 16))
+                            .foregroundStyle(tree.isMain ? Theme.accent : .secondary)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(tree.name).font(.system(size: 14, weight: .semibold))
+                                if tree.isMain { badge("main") }
+                                if tree.isLocked { badge("locked") }
+                                if tree.isPrunable { badge("missing") }
+                                if isCurrent { badge("this window") }
+                            }
+                            Text(tree.path.abbreviatingWithTildeInPath).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Label(tree.branch ?? "detached \(tree.head?.prefix(7) ?? "")", systemImage: "arrow.triangle.branch")
+                            .font(.callout).foregroundStyle(.secondary)
+                        Button("Open") { Task { await app.addRepository(at: URL(fileURLWithPath: tree.path)) } }
+                            .disabled(tree.isPrunable)
                     }
-                    Text(tree.path.abbreviatingWithTildeInPath).font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Label(tree.branch ?? "detached \(tree.head?.prefix(7) ?? "")", systemImage: "arrow.triangle.branch")
-                    .font(.callout).foregroundStyle(.secondary)
-                Button("Open") { Task { await app.addRepository(at: URL(fileURLWithPath: tree.path)) } }
-                    .disabled(tree.isPrunable)
-            }
-            .padding(.vertical, 4)
-            .contextMenu {
-                Button("Open in GitOS") { Task { await app.addRepository(at: URL(fileURLWithPath: tree.path)) } }
-                Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: tree.path)]) }
-                if !tree.isMain {
-                    Divider()
-                    Button("Remove Worktree…", role: .destructive) { pendingRemoval = tree }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .modernCard(isSelected: isCurrent, isHovering: isHovering, cornerRadius: 12)
+                    .onHover { hoveredPath = $0 ? tree.path : (hoveredPath == tree.path ? nil : hoveredPath) }
+                    .contextMenu {
+                        Button("Open in GitOS") { Task { await app.addRepository(at: URL(fileURLWithPath: tree.path)) } }
+                        Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: tree.path)]) }
+                        if !tree.isMain {
+                            Divider()
+                            Button("Remove Worktree…", role: .destructive) { pendingRemoval = tree }
+                        }
+                    }
                 }
             }
+            .padding(12)
         }
-        .canvasList()
+        .background(Theme.canvas)
         .safeAreaInset(edge: .top, spacing: 0) {
             HStack {
                 Button("New Worktree…", systemImage: "plus.rectangle.on.folder") { showingAdd = true }

@@ -22,15 +22,29 @@ struct GitOSApp: App {
             CommandGroup(after: .newItem) {
                 Button("Add Local Repository…") { app.addRepositoryViaPanel() }
                     .keyboardShortcut("o")
+                    .disabled(app.hasModalSheetOpen || Onboarding.shared.isPresented)
                 Button("Clone Repository…") { app.showingClone = true }
                     .keyboardShortcut("o", modifiers: [.command, .shift])
+                    .disabled(app.hasModalSheetOpen || Onboarding.shared.isPresented)
+                Button("Scan Folder for Repositories…") { app.showingScanFolder = true }
+                    .disabled(app.hasModalSheetOpen || Onboarding.shared.isPresented)
             }
             UpdateCommands()
             HelpCommands()
             FocusModeCommands()
             CommandMenu("Repository") {
+                Button("Quick Switcher…") { app.showingQuickSwitcher.toggle() }
+                    .keyboardShortcut("k")
+                    .disabled((app.hasModalSheetOpen && !app.showingQuickSwitcher) || Onboarding.shared.isPresented)
+                Button("Quick Switcher (⌘P)") { app.showingQuickSwitcher.toggle() }
+                    .keyboardShortcut("p")
+                    .disabled((app.hasModalSheetOpen && !app.showingQuickSwitcher) || Onboarding.shared.isPresented)
+                Divider()
                 Button("Fetch All Repositories") { Task { await app.sync.fetchAll() } }
                     .keyboardShortcut("f", modifiers: [.command, .option])
+                    .disabled(app.hasModalSheetOpen || Onboarding.shared.isPresented)
+                Button("Repository Health & Cleanup…") { app.showingRepoHealth = true }
+                    .disabled(app.hasModalSheetOpen || Onboarding.shared.isPresented)
             }
         }
 

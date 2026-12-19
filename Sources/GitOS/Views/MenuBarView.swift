@@ -28,7 +28,8 @@ struct MenuBarView: View {
 
             ScrollView {
                 VStack(spacing: 2) {
-                    ForEach(app.repos) { repo in
+                    let orderedRepos = app.repos.filter(\.isPinned) + app.repos.filter { !$0.isPinned }
+                    ForEach(orderedRepos) { repo in
                         MenuBarRepoRow(repo: repo) {
                             app.selectedRepoID = repo.id
                             open()

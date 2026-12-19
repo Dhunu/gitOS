@@ -64,13 +64,41 @@ struct FolderRule: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+struct RepoFolder: Codable, Identifiable, Hashable, Sendable {
+    var id = UUID()
+    var name: String
+}
+
 struct RepoRef: Codable, Identifiable, Hashable, Sendable {
     var id = UUID()
     var path: String
     var accountOverride: UUID?
+    var isPinned = false
+    var customFolderID: UUID?
 
     var name: String { (path as NSString).lastPathComponent }
+    var parentPath: String { (path as NSString).deletingLastPathComponent }
     var url: URL { URL(fileURLWithPath: path) }
+    var existsOnDisk: Bool { FileManager.default.fileExists(atPath: path) }
+
+    init(id: UUID = UUID(), path: String, accountOverride: UUID? = nil,
+         isPinned: Bool = false, customFolderID: UUID? = nil) {
+        self.id = id
+        self.path = path
+        self.accountOverride = accountOverride
+        self.isPinned = isPinned
+        self.customFolderID = customFolderID
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        path = try c.decode(String.self, forKey: .path)
+        accountOverride = try c.decodeIfPresent(UUID.self, forKey: .accountOverride)
+        // Older state files don't have `isPinned` or `customFolderID`.
+        isPinned = try c.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        customFolderID = try c.decodeIfPresent(UUID.self, forKey: .customFolderID)
+    }
 }
 
 /// Which account applies to a repo, and why.

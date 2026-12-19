@@ -5,6 +5,8 @@ struct StashesView: View {
     @State private var showingStashPrompt = false
     @State private var stashMessage = ""
     @State private var pendingDrop: Stash?
+    @State private var hoveredStashID: Stash.ID?
+    @Namespace private var stashSelectionPill
     @Environment(\.focusMode) private var focusMode
 
     private var selectedStash: Stash? {
@@ -45,32 +47,58 @@ struct StashesView: View {
     }
 
     private var list: some View {
-        List(model.stashes, selection: $model.selectedStashID) { stash in
-            VStack(alignment: .leading, spacing: 2) {
-                Text(stash.message).lineLimit(2)
-                HStack {
-                    Text(stash.ref).monospaced()
-                    Text("·")
-                    Text(stash.date, format: .relative(presentation: .named))
+        ScrollView {
+            VStack(spacing: 5) {
+                ForEach(model.stashes) { stash in
+                    let isSelected = model.selectedStashID == stash.id
+                    let isHovering = hoveredStashID == stash.id
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(stash.message)
+                            .font(.system(size: 13.5, weight: .medium))
+                            .lineLimit(2)
+                        HStack {
+                            Text(stash.ref).monospaced()
+                            Text("·")
+                            Text(stash.date, format: .relative(presentation: .named))
+                        }
+                        .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .modernCard(
+                        isSelected: isSelected,
+                        isHovering: isHovering,
+                        cornerRadius: 11,
+                        pillID: "stashPill",
+                        namespace: stashSelectionPill
+                    )
+                    .onTapGesture {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                            model.selectedStashID = stash.id
+                        }
+                    }
+                    .onHover { hoveredStashID = $0 ? stash.id : (hoveredStashID == stash.id ? nil : hoveredStashID) }
+                    .contextMenu {
+                        Button("Apply") { Task { await model.applyStash(stash, pop: false) } }
+                        Button("Pop") { Task { await model.applyStash(stash, pop: true) } }
+                        Divider()
+                        Button("Drop…", role: .destructive) { pendingDrop = stash }
+                    }
                 }
-                .font(.caption).foregroundStyle(.secondary)
             }
-            .padding(.vertical, 2)
-            .tag(stash.id)
-            .contextMenu {
-                Button("Apply") { Task { await model.applyStash(stash, pop: false) } }
-                Button("Pop") { Task { await model.applyStash(stash, pop: true) } }
-                Divider()
-                Button("Drop…", role: .destructive) { pendingDrop = stash }
-            }
+            .frame(maxWidth: .infinity)
+            .padding(8)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.canvas)
         .safeAreaInset(edge: .top, spacing: 0) {
             HStack {
                 Button("Stash Changes…", systemImage: "tray.and.arrow.down") { showingStashPrompt = true }
                     .disabled(!model.status.hasChanges || model.isBusy)
                 Spacer()
             }
-            .padding(8)
+            .padding(10)
             .background(Theme.panel)
         }
         .overlay {
@@ -79,7 +107,6 @@ struct StashesView: View {
                                        description: Text("Stash uncommitted work to set it aside."))
             }
         }
-        .canvasList()
         .frame(minWidth: 260, idealWidth: 320, maxWidth: 480)
     }
 
@@ -88,7 +115,7 @@ struct StashesView: View {
         if let stash = selectedStash {
             VStack(spacing: 0) {
                 HStack {
-                    Text(stash.message).font(.headline).lineLimit(1)
+                    Text(stash.message).font(.system(size: 15, weight: .semibold)).lineLimit(1)
                     Spacer()
                     Group {
                         Button("Apply") { Task { await model.applyStash(stash, pop: false) } }
@@ -98,19 +125,29 @@ struct StashesView: View {
                     .disabled(model.isBusy)
                     FocusModeButton()
                 }
-                .padding(10)
+                .padding(.horizontal, 14).padding(.vertical, 10)
                 Divider()
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
+                    LazyVStack(alignment: .leading, spacing: 12) {
                         ForEach(model.stashDiffs) { diff in
-                            Text(diff.path).font(.headline)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.horizontal, 12).padding(.vertical, 8)
-                                .background(Theme.panel)
-                            DiffContentView(diff: diff)
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(diff.path).font(.system(size: 13.5, weight: .semibold))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 12).padding(.vertical, 8)
+                                    .background(Theme.panel)
+                                Divider()
+                                DiffContentView(diff: diff)
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 11))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 11)
+                                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.5)
+                            )
                         }
                     }
+                    .padding(14)
                 }
+                .background(Theme.canvas)
             }
         } else {
             ContentUnavailableView("Select a Stash", systemImage: "tray.full")

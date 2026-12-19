@@ -74,10 +74,12 @@ final class BackgroundSync {
             }
         }
         guard let status = try? await git.status() else { return }
+        let worktrees = (try? await git.worktrees()) ?? []
         summary.branch = status.branch
         summary.ahead = status.ahead
         summary.behind = status.behind
         summary.changes = status.staged.count + status.unstaged.count + status.conflicted.count
+        summary.worktreeCount = max(0, worktrees.count - 1)
         app.summaries[repo.id] = summary
 
         if fetched, app.preferences.notifyNewCommits, let previous, summary.behind > previous.behind,

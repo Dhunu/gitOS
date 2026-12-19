@@ -68,6 +68,27 @@ private struct GeneralSettings: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
+            Section("External apps") {
+                let editors = ExternalApp.installed(kind: .editor)
+                let terminals = ExternalApp.installed(kind: .terminal)
+                if !editors.isEmpty {
+                    Picker("Default editor", selection: $app.preferences.preferredEditorBundleID) {
+                        Text("Automatic (\(editors.first?.name ?? "None"))").tag(String?.none)
+                        ForEach(editors) { editor in
+                            Text(editor.name).tag(Optional(editor.id))
+                        }
+                    }
+                }
+                if !terminals.isEmpty {
+                    Picker("Default terminal", selection: $app.preferences.preferredTerminalBundleID) {
+                        Text("Automatic (\(terminals.first?.name ?? "Terminal"))").tag(String?.none)
+                        ForEach(terminals) { terminal in
+                            Text(terminal.name).tag(Optional(terminal.id))
+                        }
+                    }
+                }
+            }
+
             Section("Command line") {
                 LabeledContent("gitos command") {
                     if let cliPath {

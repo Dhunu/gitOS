@@ -7,6 +7,8 @@ struct TriageList: View {
     @Binding var selection: Int?
     @State private var checked: Set<Int> = []
     @State private var closing: CloseRequest?
+    @State private var hoveredPR: Int?
+    @Namespace private var triagePill
 
     struct CloseRequest: Identifiable {
         let id = UUID()
@@ -15,30 +17,66 @@ struct TriageList: View {
     }
 
     var body: some View {
-        List(selection: $selection) {
-            if !model.triage.clusters.isEmpty {
-                Section("Same change, many PRs") {
-                    ForEach(model.triage.clusters, id: \.self) { cluster in
-                        ClusterRow(model: model, cluster: cluster) { keep in
-                            closing = CloseRequest(numbers: cluster.filter { $0 != keep },
-                                                   template: PRTriage.closeTemplate(keeping: keep))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if !model.triage.clusters.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Same change, many PRs")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
+                        ForEach(model.triage.clusters, id: \.self) { cluster in
+                            ClusterRow(model: model, cluster: cluster) { keep in
+                                closing = CloseRequest(numbers: cluster.filter { $0 != keep },
+                                                       template: PRTriage.closeTemplate(keeping: keep))
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .modernCard(cornerRadius: 11)
+                        }
+                    }
+                }
+                if !ranked.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(model.triage.clusters.isEmpty ? "Ranked by triage score" : "Everything else, ranked")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 4)
+                        ForEach(ranked) { pr in
+                            let isSelected = selection == pr.number
+                            let isHovering = hoveredPR == pr.number
+                            TriageRow(model: model, pr: pr, checked: binding(for: pr.number))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .modernCard(
+                                    isSelected: isSelected,
+                                    isHovering: isHovering,
+                                    cornerRadius: 11,
+                                    pillID: "triagePill",
+                                    namespace: triagePill
+                                )
+                                .onTapGesture {
+                                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                                        selection = pr.number
+                                    }
+                                }
+                                .onHover { hoveredPR = $0 ? pr.number : (hoveredPR == pr.number ? nil : hoveredPR) }
                         }
                     }
                 }
             }
-            Section(model.triage.clusters.isEmpty ? "Ranked by triage score" : "Everything else, ranked") {
-                ForEach(ranked) { pr in
-                    TriageRow(model: model, pr: pr, checked: binding(for: pr.number))
-                        .tag(pr.number)
-                }
-            }
+            .frame(maxWidth: .infinity)
+            .padding(8)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.canvas)
         .overlay {
             if model.triage.isLoading && model.triage.loadedAt == nil {
                 ProgressView("Comparing open pull requests…")
             } else if model.pullRequests.isEmpty {
                 ContentUnavailableView("Nothing to triage", systemImage: "checkmark.seal",
                                        description: Text(model.triage.error ?? "No open pull requests."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {

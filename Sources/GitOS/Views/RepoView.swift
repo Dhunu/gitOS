@@ -192,30 +192,25 @@ struct RepoView: View {
 
     @ViewBuilder private var checksMenu: some View {
         if Licensing.shared.isPro, let checks = model.headChecks, checks.state != .none {
-            Menu {
-                ForEach(Array(checks.items.enumerated()), id: \.offset) { _, item in
-                    Button {
-                        if let url = item.url { NSWorkspace.shared.open(url) }
-                    } label: {
-                        Label(item.name, systemImage: item.state == .success ? "checkmark.circle"
-                              : item.state == .failure ? "xmark.circle" : "clock")
-                    }
-                }
-            } label: {
-                ChecksBadge(checks: checks)
-            }
-            .help("Checks on \(model.status.branch ?? "HEAD"): \(checks.description)")
+            ChecksMenu(checks: checks, branch: model.status.branch)
         }
     }
 
     /// The flat style's stand-in for the window toolbar: the repository's name and branch,
     /// then the same controls drawn as solid chips.
     private var flatHeader: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(model.ref.name).font(.system(size: 15, weight: .semibold))
-                Text(model.status.branch ?? "detached HEAD").font(.caption).foregroundStyle(.secondary)
-                    .contextMenu { if let branch = model.status.branch { CopyBranchNameButton(name: branch) } }
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(model.ref.name)
+                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.system(size: 10, weight: .medium))
+                    Text(model.status.branch ?? "detached HEAD")
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .contextMenu { if let branch = model.status.branch { CopyBranchNameButton(name: branch) } }
             }
             .lineLimit(1)
             Spacer(minLength: 8)
@@ -224,7 +219,7 @@ struct RepoView: View {
             checksMenu.chip()
             syncButton.chip().tourStop(.sync)
         }
-        .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
+        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 10)
     }
 
     private func count(for tab: Tab) -> Int {
@@ -322,48 +317,89 @@ private struct NewBranchSheet: View {
     }
 }
 
+private struct ChecksMenu: View {
+    let checks: CheckSummary
+    let branch: String?
+    @State private var isOpen = false
+    @State private var hoveredIndex: Int?
+
+    var body: some View {
+        Button { isOpen.toggle() } label: {
+            ChecksBadge(checks: checks)
+        }
+        .help("Checks on \(branch ?? "HEAD"): \(checks.description)")
+        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 6) {
+                    Text("Checks on \(branch ?? "HEAD")")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Text(checks.description)
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+
+                Rectangle().fill(Theme.line).frame(height: 1)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(checks.items.enumerated()), id: \.offset) { index, item in
+                        let isHovering = hoveredIndex == index
+                        Button {
+                            if let url = item.url { NSWorkspace.shared.open(url) }
+                            isOpen = false
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: item.state == .success ? "checkmark.circle.fill"
+                                      : item.state == .failure ? "xmark.circle.fill" : "clock.fill")
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(item.state == .success ? Theme.added
+                                                     : item.state == .failure ? Theme.removed : Theme.modified)
+                                Text(item.name)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
+                                if item.url != nil {
+                                    Image(systemName: "arrow.up.right")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                isHovering ? Theme.accent.opacity(0.18) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 7)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 7))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(item.url == nil)
+                        .onHover { hoveredIndex = $0 ? index : (hoveredIndex == index ? nil : hoveredIndex) }
+                    }
+                }
+                .padding(6)
+            }
+            .frame(minWidth: 260, maxWidth: 340)
+            .background(Theme.panel)
+            .flatPresentation()
+        }
+    }
+}
+
 struct AccountMenu: View {
     @Environment(AppState.self) private var app
     let model: RepoModel
     @State private var avatar: NSImage?
+    @State private var isOpen = false
+    @State private var hoveredID: String?
 
     var body: some View {
         let resolved = model.resolved
-        Menu {
-            Section("Account for \(model.ref.name)") {
-                Button {
-                    app.setOverride(nil, for: model.repoID)
-                } label: {
-                    let automatic = automaticDescription
-                    if model.ref.accountOverride == nil {
-                        Label(automatic, systemImage: "checkmark")
-                    } else {
-                        Text(automatic)
-                    }
-                }
-                ForEach(app.accounts) { account in
-                    Button {
-                        app.setOverride(account.id, for: model.repoID)
-                    } label: {
-                        if model.ref.accountOverride == account.id {
-                            Label(account.title, systemImage: "checkmark")
-                        } else {
-                            Text(account.title)
-                        }
-                    }
-                }
-            }
-            if let account = resolved.account {
-                Section("Commits as") {
-                    Text("\(account.commitName) <\(account.commitEmail)>")
-                    if let signing = account.signing, !signing.key.isEmpty {
-                        Text("Signed with \(signing.format.title)")
-                    }
-                }
-            }
-            Divider()
-            SettingsLink { Text("Manage Accounts & Folder Rules…") }
-        } label: {
+        Button { isOpen.toggle() } label: {
             HStack(spacing: 6) {
                 if let account = resolved.account {
                     if Theme.isFlat {
@@ -381,8 +417,121 @@ struct AccountMenu: View {
                 }
             }
         }
+        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Account for \(model.ref.name)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .padding(.bottom, 6)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    accountOptionRow(
+                        id: "auto",
+                        title: automaticDescription,
+                        selected: model.ref.accountOverride == nil
+                    ) {
+                        app.setOverride(nil, for: model.repoID)
+                        isOpen = false
+                    }
+
+                    ForEach(app.accounts) { account in
+                        accountOptionRow(
+                            id: account.id.uuidString,
+                            title: account.title,
+                            account: account,
+                            selected: model.ref.accountOverride == account.id
+                        ) {
+                            app.setOverride(account.id, for: model.repoID)
+                            isOpen = false
+                        }
+                    }
+                }
+                .padding(.horizontal, 6)
+                .padding(.bottom, 8)
+
+                if let account = resolved.account {
+                    Rectangle().fill(Theme.line).frame(height: 1)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Commits as")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Text("\(account.commitName) <\(account.commitEmail)>")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                        if let signing = account.signing, !signing.key.isEmpty {
+                            Text("Signed with \(signing.format.title)")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                }
+
+                Rectangle().fill(Theme.line).frame(height: 1)
+
+                SettingsLink {
+                    HStack {
+                        Text("Manage Accounts & Folder Rules…")
+                            .font(.system(size: 13))
+                        Spacer()
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        hoveredID == "settings" ? Theme.accent.opacity(0.18) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 7)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 7))
+                }
+                .buttonStyle(.plain)
+                .onHover { hoveredID = $0 ? "settings" : (hoveredID == "settings" ? nil : hoveredID) }
+                .padding(6)
+            }
+            .frame(minWidth: 290, maxWidth: 360)
+            .background(Theme.panel)
+            .flatPresentation()
+        }
         .help(resolved.account.map { "\($0.title): \(resolved.explanation)" } ?? resolved.explanation)
         .task(id: resolved.account?.avatarURL) { avatar = await Self.roundAvatar(resolved.account?.avatarURL) }
+    }
+
+    private func accountOptionRow(
+        id: String,
+        title: String,
+        account: Account? = nil,
+        selected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        let isHovering = hoveredID == id
+        return Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+                    .opacity(selected ? 1 : 0)
+                    .frame(width: 14)
+                if let account {
+                    AvatarView(account: account, size: 16)
+                }
+                Text(title)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                isHovering ? Theme.accent.opacity(0.18) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 7)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 7))
+        }
+        .buttonStyle(.plain)
+        .onHover { hoveredID = $0 ? id : (hoveredID == id ? nil : hoveredID) }
     }
 
     private static func roundAvatar(_ url: URL?, side: CGFloat = 18) async -> NSImage? {
@@ -533,53 +682,70 @@ private struct AddRemoteSheet: View {
     }
 }
 
-/// The repository's sections. These live under the toolbar, because in the toolbar they pushed
-/// the account, branch and sync controls into its overflow menu.
+/// The repository's sections. Uses a sliding selection pill matching the sidebar.
 private struct RepoTabBar: View {
     @Binding var selection: RepoView.Tab
     let count: (RepoView.Tab) -> Int
-    @Namespace private var underline
+    @Namespace private var activePill
 
     var body: some View {
-        HStack(spacing: Theme.isFlat ? 22 : 2) {
-            ForEach(RepoView.Tab.allCases, id: \.self) { tab in
-                Button {
-                    withAnimation(.snappy(duration: 0.2)) { selection = tab }
-                } label: {
-                    label(for: tab)
+        HStack(spacing: 4) {
+            HStack(spacing: 3) {
+                ForEach(RepoView.Tab.allCases, id: \.self) { tab in
+                    Button {
+                        withAnimation(.spring(response: 0.34, dampingFraction: 0.82)) {
+                            selection = tab
+                        }
+                    } label: {
+                        label(for: tab)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
+            .padding(3)
+            .background(
+                Theme.isFlat ? Theme.chip.opacity(0.8) : Color.primary.opacity(0.05),
+                in: RoundedRectangle(cornerRadius: 11)
+            )
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, Theme.isFlat ? 16 : 8)
+        .padding(.horizontal, Theme.isFlat ? 16 : 12)
+        .padding(.vertical, 6)
         .background(Theme.isFlat ? Theme.canvas : Theme.panel)
     }
 
     private func label(for tab: RepoView.Tab) -> some View {
         let selected = tab == selection
-        return HStack(spacing: 5) {
-            if !Theme.isFlat { Image(systemName: tab.icon).font(.caption) }
-            Text(tab.rawValue).font(Theme.isFlat ? .body : .callout.weight(selected ? .semibold : .regular))
+        return HStack(spacing: 6) {
+            Image(systemName: tab.icon)
+                .font(.system(size: 12, weight: selected ? .semibold : .medium))
+            Text(tab.rawValue)
+                .font(.system(size: 13, weight: selected ? .semibold : .medium))
             if tab.isPro && !Licensing.shared.isPro { ProBadge() }
             if count(tab) > 0 {
                 Text("\(count(tab))")
-                    .font(.caption2.monospacedDigit().weight(.medium))
-                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .padding(.horizontal, 6).padding(.vertical, 1)
                     .background((selected ? Theme.accent : Color.secondary).opacity(0.16), in: Capsule())
             }
         }
         .lineLimit(1)
-        .foregroundStyle(selected ? Theme.accent : .secondary)
-        .padding(.horizontal, Theme.isFlat ? 0 : 10)
-        .frame(height: Theme.isFlat ? 37 : 34)
-        .contentShape(Rectangle())
-        .overlay(alignment: .bottom) {
+        .foregroundStyle(selected ? .primary : .secondary)
+        .padding(.horizontal, 11)
+        .frame(height: 30)
+        .background {
             if selected {
-                Rectangle().fill(Theme.accent).frame(height: 2)
-                    .matchedGeometryEffect(id: "underline", in: underline)
+                RoundedRectangle(cornerRadius: 8.5)
+                    .fill(Theme.accent.opacity(0.22))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8.5)
+                            .strokeBorder(Theme.accent.opacity(0.55), lineWidth: 1.1)
+                    )
+                    .shadow(color: Theme.accent.opacity(0.12), radius: 3, y: 1)
+                    .matchedGeometryEffect(id: "repoTabPill", in: activePill)
             }
         }
+        .contentShape(RoundedRectangle(cornerRadius: 8.5))
     }
 }
 
@@ -594,7 +760,7 @@ private struct RepoStatusBar: View {
     var body: some View {
         let status = model.status
         HStack(spacing: 14) {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 Circle().fill(Theme.head).frame(width: 7, height: 7)
                 Text(status.branch ?? "detached HEAD").foregroundStyle(.primary)
                     .contextMenu { if let branch = status.branch { CopyBranchNameButton(name: branch) } }
@@ -617,14 +783,18 @@ private struct RepoStatusBar: View {
                 Text("clean").foregroundStyle(Theme.added)
             }
             if let oid = status.oid {
-                Text(oid.prefix(7)).foregroundStyle(.tertiary)
+                Text(oid.prefix(7))
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Color.primary.opacity(0.05), in: Capsule())
             }
         }
-        .font(.caption.monospaced())
+        .font(.system(size: 11.5).monospaced())
         .foregroundStyle(.secondary)
         .lineLimit(1)
         .padding(.horizontal, Theme.isFlat ? 16 : 12)
-        .frame(height: 24)
+        .frame(height: 28)
         .background(Theme.isFlat ? Theme.canvas : Theme.panel)
     }
 }

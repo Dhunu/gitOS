@@ -6,6 +6,8 @@ struct ChangesView: View {
     @State private var lineSelection: Set<DiffLineID> = []
     /// Diff or preview, when the user has picked one for the selected file.
     @State private var previewChoice: Bool?
+    @State private var hoveredChangeID: FileChange.ID?
+    @Namespace private var changeSelectionPill
     @Environment(\.focusMode) private var focusMode
 
     /// Focus mode hides the file list, but only while a file is selected — otherwise
@@ -47,46 +49,67 @@ struct ChangesView: View {
 
     private var fileList: some View {
         let status = model.status
-        return List(selection: $model.selectedChangeID) {
-            if !status.conflicted.isEmpty {
-                Section("Conflicts") {
-                    ForEach(status.conflicted) { row($0) }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if !status.conflicted.isEmpty {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Conflicts (\(status.conflicted.count))")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Theme.conflict)
+                            .padding(.horizontal, 4)
+                        ForEach(status.conflicted) { row($0) }
+                    }
+                }
+                if !status.staged.isEmpty || status.hasChanges {
+                    VStack(alignment: .leading, spacing: 5) {
+                        sectionHeader("Staged", count: status.staged.count, action: "Unstage All") {
+                            Task { await model.unstage(status.staged) }
+                        }
+                        ForEach(status.staged) { row($0) }
+                    }
+                }
+                if !status.unstaged.isEmpty || status.hasChanges {
+                    VStack(alignment: .leading, spacing: 5) {
+                        sectionHeader("Changes", count: status.unstaged.count, action: "Stage All") {
+                            Task { await model.stage(status.unstaged) }
+                        }
+                        ForEach(status.unstaged) { row($0) }
+                    }
                 }
             }
-            Section {
-                ForEach(status.staged) { row($0) }
-            } header: {
-                sectionHeader("Staged", count: status.staged.count, action: "Unstage All") {
-                    Task { await model.unstage(status.staged) }
-                }
-            }
-            Section {
-                ForEach(status.unstaged) { row($0) }
-            } header: {
-                sectionHeader("Changes", count: status.unstaged.count, action: "Stage All") {
-                    Task { await model.stage(status.unstaged) }
-                }
-            }
+            .frame(maxWidth: .infinity)
+            .padding(10)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.canvas)
         .overlay {
             if !status.hasChanges {
                 ContentUnavailableView("No Local Changes", systemImage: "checkmark.circle",
                                        description: Text("Working tree is clean."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .canvasList()
     }
 
     private func sectionHeader(_ title: String, count: Int, action: String, perform: @escaping () -> Void) -> some View {
         HStack {
-            Text("\(title) (\(count))")
+            Text(title)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Text("\(count)")
+                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.tertiary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(Color.primary.opacity(0.05), in: Capsule())
             Spacer()
             if count > 0 {
                 Button(action, action: perform)
                     .buttonStyle(.borderless)
-                    .font(.caption)
+                    .font(.system(size: 11.5, weight: .medium))
             }
         }
+        .padding(.horizontal, 4)
     }
 
     /// Shows the inline AI review of the pending changes under the diff, once one ran.
@@ -110,18 +133,72 @@ struct ChangesView: View {
     }
 
     private func row(_ change: FileChange) -> some View {
-        HStack(spacing: 4) {
-            FileChangeRow(change: change) {
-                Task { await model.toggleStage(change) }
+        let isSelected = model.selectedChangeID == change.id
+        let isHovering = hoveredChangeID == change.id
+        return HStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Text(change.kind.letter)
+                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(change.kind.color)
+                    .frame(width: 18, height: 18)
+                    .background(change.kind.color.opacity(0.16), in: RoundedRectangle(cornerRadius: 5))
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(change.fileName)
+                        .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                    if !change.directory.isEmpty {
+                        Text(change.directory)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.head)
+                    }
+                }
+                Spacer(minLength: 0)
             }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                    model.selectedChangeID = change.id
+                }
+            }
+
             if let severity = model.workingTreeFindingSeverity(for: change.path) {
                 Circle()
                     .fill(severity == .blocker ? Theme.removed : Theme.modified)
                     .frame(width: 7, height: 7)
                     .help("The AI review flagged this file")
             }
+
+            if change.area != .conflicted {
+                let staged = change.area == .staged
+                Button {
+                    Task {
+                        await model.toggleStage(change)
+                    }
+                } label: {
+                    Image(systemName: staged ? "minus.circle.fill" : (isHovering ? "plus.circle.fill" : "plus.circle"))
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(staged ? Theme.added : (isHovering ? Theme.accent : .secondary))
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(staged ? "Unstage file" : "Stage file for commit")
+                .accessibilityLabel(staged ? "Unstage \(change.path)" : "Stage \(change.path)")
+            }
         }
-        .tag(change.id)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .modernCard(
+            isSelected: isSelected,
+            isHovering: isHovering,
+            cornerRadius: 10,
+            pillID: "changePill",
+            namespace: changeSelectionPill
+        )
+        .onHover { hoveredChangeID = $0 ? change.id : (hoveredChangeID == change.id ? nil : hoveredChangeID) }
         .contextMenu {
             if change.area == .staged {
                 Button("Unstage") { Task { await model.unstage([change]) } }
@@ -155,18 +232,21 @@ struct ChangesView: View {
             .id(change.id)
         } else if let change = model.selectedChange {
             VStack(spacing: 0) {
-                HStack {
-                    Text(change.path).font(.headline).lineLimit(1).truncationMode(.middle)
+                HStack(spacing: 10) {
+                    Text(change.path)
+                        .font(.system(size: 14, weight: .semibold))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                     if let original = change.originalPath {
                         Text("← \(original)").foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer()
                     if let kind = PreviewKind.detect(path: change.path) {
-                        Picker("Show", selection: Binding(get: { isPreviewing(change) }, set: { previewChoice = $0 })) {
-                            Text("Diff").tag(false)
-                            Text(kind.label).tag(true)
-                        }
-                        .pickerStyle(.segmented)
+                        SegmentedControl(
+                            title: "Show",
+                            selection: Binding(get: { isPreviewing(change) }, set: { previewChoice = $0 }),
+                            options: [(false, "Diff"), (true, kind.label)]
+                        )
                         .labelsHidden()
                         .fixedSize()
                         .help("Switch between the text diff and a preview of the file")
@@ -175,7 +255,7 @@ struct ChangesView: View {
                          tint: change.area == .staged ? Theme.added : change.area == .conflicted ? Theme.conflict : Theme.modified)
                     FocusModeButton()
                 }
-                .padding(.horizontal, 12).padding(.vertical, 8)
+                .padding(.horizontal, 14).padding(.vertical, 10)
                 .background(Theme.isFlat ? Theme.canvas : Theme.panel)
                 Divider()
                 if let kind = PreviewKind.detect(path: change.path), isPreviewing(change) {
@@ -334,11 +414,12 @@ struct CommitBox: View {
                     CoAuthorChips(model: model).padding(.horizontal, 12).padding(.bottom, 6)
                 }
             }
-            .background(Theme.isFlat ? Theme.panel : Theme.field, in: RoundedRectangle(cornerRadius: Theme.isFlat ? 9 : 10))
+            .background(Theme.isFlat ? Theme.panel : Theme.field, in: RoundedRectangle(cornerRadius: 12))
             .overlay {
-                RoundedRectangle(cornerRadius: Theme.isFlat ? 9 : 10)
-                    .strokeBorder(focus == nil ? AnyShapeStyle(.separator) : AnyShapeStyle(Theme.accent), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 12)
+                    .strokeBorder(focus == nil ? AnyShapeStyle(.separator) : AnyShapeStyle(Theme.accent), lineWidth: focus == nil ? 0.75 : 1.25)
             }
+            .shadow(color: .black.opacity(focus == nil ? 0.04 : 0.1), radius: focus == nil ? 2 : 5, y: 1)
 
             Button {
                 Task { await model.commit() }

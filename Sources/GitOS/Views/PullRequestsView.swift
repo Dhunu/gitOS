@@ -6,6 +6,8 @@ struct PullRequestsView: View {
     @State private var showingCreate = false
     @State private var triageMode = false
     @State private var scope = ItemScope.open
+    @State private var hoveredPR: Int?
+    @Namespace private var prSelectionPill
     @Environment(\.focusMode) private var focusMode
 
     private var shown: [GitHubRepoAPI.PullRequest] {
@@ -45,20 +47,46 @@ struct PullRequestsView: View {
             if triageMode && scope == .open {
                 TriageList(model: model, selection: $selection)
             } else {
-                List(shown, selection: $selection) { pr in
-                    PullRequestRow(pr: pr, checks: model.prChecks[pr.number], isCurrent: model.currentPullRequest == pr)
-                        .tag(pr.number)
-                        .contextMenu {
-                            Button("Check Out") { Task { await model.checkout(pr) } }
-                            Button("Open on GitHub") { NSWorkspace.shared.open(pr.htmlURL) }
-                            Button("Copy Link") { copy(pr.htmlURL.absoluteString) }
+                ScrollView {
+                    VStack(spacing: 5) {
+                        ForEach(shown) { pr in
+                            let isSelected = selection == pr.number
+                            let isHovering = hoveredPR == pr.number
+                            PullRequestRow(pr: pr, checks: model.prChecks[pr.number], isCurrent: model.currentPullRequest == pr)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 8)
+                                .modernCard(
+                                    isSelected: isSelected,
+                                    isHovering: isHovering,
+                                    cornerRadius: 11,
+                                    pillID: "prPill",
+                                    namespace: prSelectionPill
+                                )
+                                .onTapGesture {
+                                    withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                                        selection = pr.number
+                                    }
+                                }
+                                .onHover { hoveredPR = $0 ? pr.number : (hoveredPR == pr.number ? nil : hoveredPR) }
+                                .contextMenu {
+                                    Button("Check Out") { Task { await model.checkout(pr) } }
+                                    Button("Open on GitHub") { NSWorkspace.shared.open(pr.htmlURL) }
+                                    Button("Copy Link") { copy(pr.htmlURL.absoluteString) }
+                                }
                         }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(8)
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.canvas)
                 .overlay {
                     if shown.isEmpty {
+                        let errorText = (model.githubError?.lowercased() == "cancelled") ? "" : (model.githubError ?? "")
                         ContentUnavailableView(scope == .open ? "No Open Pull Requests" : "No Merged or Closed Pull Requests",
                                                systemImage: "arrow.triangle.pull",
-                                               description: Text(model.githubError ?? ""))
+                                               description: Text(errorText))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
             }
@@ -71,22 +99,18 @@ struct PullRequestsView: View {
                 ListLimitNotice(url: model.gitHubPage("pulls?q=is%3Apr+is%3Aclosed"))
             }
         }
-        .canvasList()
         .frame(minWidth: 300, idealWidth: 380, maxWidth: 560)
     }
 
     private var toolbar: some View {
         VStack(spacing: 8) {
-            Picker("Show", selection: $scope) {
-                Text("Open").tag(ItemScope.open)
-                Text("Merged & Closed").tag(ItemScope.closed)
-            }
-            .pickerStyle(.segmented)
+            SegmentedControl(title: "Show", selection: $scope,
+                             options: [(.open, "Open"), (.closed, "Merged & Closed")])
             .labelsHidden()
             .onChange(of: scope) { selection = nil }
             toolbarButtons
         }
-        .padding(8)
+        .padding(10)
         .background(Theme.panel)
     }
 
@@ -120,49 +144,61 @@ struct PullRequestsView: View {
     private var detail: some View {
         if let pr = selectedPR {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(pr.title).font(.title2.weight(.semibold)).textSelection(.enabled)
-                        Text("#\(pr.number)").font(.title2).foregroundStyle(.secondary)
-                        Spacer()
-                        FocusModeButton()
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(pr.title).font(.title2.weight(.semibold)).textSelection(.enabled)
+                            Text("#\(pr.number)").font(.title2).foregroundStyle(.secondary)
+                            Spacer()
+                            FocusModeButton()
+                        }
+                        HStack(spacing: 6) {
+                            AsyncImage(url: pr.user.avatarURL) { $0.resizable() } placeholder: { Color.secondary.opacity(0.2) }
+                                .frame(width: 18, height: 18).clipShape(Circle())
+                            Text(pr.user.login).bold()
+                            Text(pr.isMerged ? "merged" : pr.isOpen ? "wants to merge" : "proposed merging")
+                            Text(pr.head.ref).monospaced().padding(.horizontal, 5).padding(.vertical, 1).background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+                            Text("into")
+                            Text(pr.base.ref).monospaced().padding(.horizontal, 5).padding(.vertical, 1).background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
+                            if pr.draft == true { Text("Draft").font(.caption).padding(.horizontal, 6).padding(.vertical, 1).background(.gray.opacity(0.3), in: Capsule()) }
+                        }
+                        .font(.callout)
+                        ItemStateLine(pr: pr)
+                        HStack {
+                            Button("Check Out", systemImage: "arrow.down.to.line") { Task { await model.checkout(pr) } }
+                                .prominentButton()
+                                .disabled(model.isBusy || model.status.hasChanges || !pr.isOpen)
+                                .help(!pr.isOpen ? "This pull request is \(pr.isMerged ? "merged" : "closed"); its branch may be gone"
+                                      : model.status.hasChanges ? "Commit or stash your changes first" : "Switch to this pull request's branch")
+                            Button("Open on GitHub", systemImage: "safari") { NSWorkspace.shared.open(pr.htmlURL) }
+                            ReviewButton(model: model, target: .pullRequest(pr.number))
+                        }
                     }
-                    HStack(spacing: 6) {
-                        AsyncImage(url: pr.user.avatarURL) { $0.resizable() } placeholder: { Color.secondary.opacity(0.2) }
-                            .frame(width: 18, height: 18).clipShape(Circle())
-                        Text(pr.user.login).bold()
-                        Text(pr.isMerged ? "merged" : pr.isOpen ? "wants to merge" : "proposed merging")
-                        Text(pr.head.ref).monospaced().padding(.horizontal, 4).background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
-                        Text("into")
-                        Text(pr.base.ref).monospaced().padding(.horizontal, 4).background(.quaternary, in: RoundedRectangle(cornerRadius: 4))
-                        if pr.draft == true { Text("Draft").font(.caption).padding(.horizontal, 6).background(.gray.opacity(0.3), in: Capsule()) }
-                    }
-                    .font(.callout)
-                    ItemStateLine(pr: pr)
-                    HStack {
-                        Button("Check Out", systemImage: "arrow.down.to.line") { Task { await model.checkout(pr) } }
-                            .prominentButton()
-                            .disabled(model.isBusy || model.status.hasChanges || !pr.isOpen)
-                            .help(!pr.isOpen ? "This pull request is \(pr.isMerged ? "merged" : "closed"); its branch may be gone"
-                                  : model.status.hasChanges ? "Commit or stash your changes first" : "Switch to this pull request's branch")
-                        Button("Open on GitHub", systemImage: "safari") { NSWorkspace.shared.open(pr.htmlURL) }
-                        ReviewButton(model: model, target: .pullRequest(pr.number))
-                    }
+                    .padding(14)
+                    .modernCard(cornerRadius: 12)
+
                     ReviewPanel(model: model, target: .pullRequest(pr.number), pullRequestNumber: pr.number)
                     if let checks = model.prChecks[pr.number], !checks.items.isEmpty {
                         ChecksList(checks: checks)
                     }
-                    Divider()
-                    if let body = pr.body, !body.isEmpty {
-                        Text(markdown(body)).textSelection(.enabled)
-                    } else {
-                        Text("No description provided.").foregroundStyle(.secondary).italic()
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let body = pr.body, !body.isEmpty {
+                            Text(markdown(body)).textSelection(.enabled)
+                        } else {
+                            Text("No description provided.").foregroundStyle(.secondary).italic()
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .modernCard(cornerRadius: 12)
+
                     CommentsSection(model: model, number: pr.number)
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .background(Theme.canvas)
             .task(id: pr.number) { await model.loadComments(for: pr.number) }
         } else {
             ContentUnavailableView("Select a Pull Request", systemImage: "arrow.triangle.pull")

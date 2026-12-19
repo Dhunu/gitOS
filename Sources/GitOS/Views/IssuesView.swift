@@ -8,6 +8,8 @@ struct IssuesView: View {
     @State private var search = ""
     @State private var showingNew = false
     @State private var scope = ItemScope.open
+    @State private var hoveredIssue: Int?
+    @Namespace private var issueSelectionPill
     @Environment(\.focusMode) private var focusMode
 
     private var shown: [GitHubRepoAPI.Issue] { scope == .open ? model.issues : model.closedIssues }
@@ -46,50 +48,74 @@ struct IssuesView: View {
     }
 
     private var list: some View {
-        List(filtered, selection: $selection) { issue in
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .top) {
-                    Image(systemName: IssueState(issue).systemImage).foregroundStyle(IssueState(issue).color)
-                    Text(issue.title).lineLimit(2)
-                }
-                HStack(spacing: 4) {
-                    Text("#\(issue.number)")
-                    Text("·")
-                    Text(issue.user.login)
-                    if let closed = issue.closedAt {
-                        Text("·")
-                        Text("closed \(closed.formatted(.relative(presentation: .named)))")
+        ScrollView {
+            VStack(spacing: 5) {
+                ForEach(filtered) { issue in
+                    let isSelected = selection == issue.number
+                    let isHovering = hoveredIssue == issue.number
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(alignment: .top, spacing: 7) {
+                            Image(systemName: IssueState(issue).systemImage).foregroundStyle(IssueState(issue).color)
+                                .padding(.top, 2)
+                            Text(issue.title)
+                                .font(.system(size: 13.5, weight: .medium))
+                                .lineLimit(2)
+                        }
+                        HStack(spacing: 4) {
+                            Text("#\(issue.number)")
+                            Text("·")
+                            Text(issue.user.login)
+                            if let closed = issue.closedAt {
+                                Text("·")
+                                Text("closed \(closed.formatted(.relative(presentation: .named)))")
+                            }
+                            if issue.comments > 0 {
+                                Label("\(issue.comments)", systemImage: "bubble.left")
+                            }
+                        }
+                        .font(.caption).foregroundStyle(.secondary)
+                        if !issue.labels.isEmpty {
+                            HStack(spacing: 3) { ForEach(issue.labels.prefix(4), id: \.name) { LabelChip(label: $0) } }
+                        }
                     }
-                    if issue.comments > 0 {
-                        Label("\(issue.comments)", systemImage: "bubble.left")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .modernCard(
+                        isSelected: isSelected,
+                        isHovering: isHovering,
+                        cornerRadius: 11,
+                        pillID: "issuePill",
+                        namespace: issueSelectionPill
+                    )
+                    .onTapGesture {
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                            selection = issue.number
+                        }
                     }
-                }
-                .font(.caption).foregroundStyle(.secondary)
-                if !issue.labels.isEmpty {
-                    HStack(spacing: 3) { ForEach(issue.labels.prefix(4), id: \.name) { LabelChip(label: $0) } }
+                    .onHover { hoveredIssue = $0 ? issue.number : (hoveredIssue == issue.number ? nil : hoveredIssue) }
+                    .contextMenu {
+                        Button("Reference in Commit Message") { reference(issue, closes: false) }
+                        if issue.isOpen {
+                            Button("Close with Next Commit") { reference(issue, closes: true) }
+                        }
+                        Button("Open on GitHub") { NSWorkspace.shared.open(issue.htmlURL) }
+                    }
                 }
             }
-            .padding(.vertical, 3)
-            .tag(issue.number)
-            .contextMenu {
-                Button("Reference in Commit Message") { reference(issue, closes: false) }
-                if issue.isOpen {
-                    Button("Close with Next Commit") { reference(issue, closes: true) }
-                }
-                Button("Open on GitHub") { NSWorkspace.shared.open(issue.htmlURL) }
-            }
+            .frame(maxWidth: .infinity)
+            .padding(8)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.canvas)
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 8) {
-                Picker("Show", selection: $scope) {
-                    Text("Open").tag(ItemScope.open)
-                    Text("Closed").tag(ItemScope.closed)
-                }
-                .pickerStyle(.segmented)
+                SegmentedControl(title: "Show", selection: $scope,
+                                 options: [(.open, "Open"), (.closed, "Closed")])
                 .labelsHidden()
                 .onChange(of: scope) { selection = nil }
-                HStack {
-                    TextField("Filter issues", text: $search).textFieldStyle(.roundedBorder)
+                HStack(spacing: 6) {
+                    ModernSearchBar(prompt: "Filter issues", text: $search)
                     Button("New Issue…", systemImage: "plus") { showingNew = true }
                     Button("Reload", systemImage: "arrow.clockwise") {
                         Task {
@@ -112,11 +138,12 @@ struct IssuesView: View {
         }
         .overlay {
             if shown.isEmpty {
+                let errorText = (model.githubError?.lowercased() == "cancelled") ? "" : (model.githubError ?? "")
                 ContentUnavailableView(scope == .open ? "No Open Issues" : "No Closed Issues", systemImage: "checkmark.circle",
-                                       description: Text(model.githubError ?? ""))
+                                       description: Text(errorText))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .canvasList()
         .frame(minWidth: 300, idealWidth: 380, maxWidth: 560)
     }
 
@@ -124,34 +151,45 @@ struct IssuesView: View {
     private var detail: some View {
         if let issue = selectedIssue {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(issue.title).font(.title2.weight(.semibold)).textSelection(.enabled)
-                        Text("#\(issue.number)").font(.title2).foregroundStyle(.secondary)
-                        Spacer()
-                        FocusModeButton()
-                    }
-                    IssueFacts(issue: issue)
-                    HStack {
-                        if issue.isOpen {
-                            Button("Close with Next Commit", systemImage: "checkmark.circle") { reference(issue, closes: true) }
-                                .prominentButton()
-                                .help("Adds “Fixes #\(issue.number)” to the commit message")
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(issue.title).font(.title2.weight(.semibold)).textSelection(.enabled)
+                            Text("#\(issue.number)").font(.title2).foregroundStyle(.secondary)
+                            Spacer()
+                            FocusModeButton()
                         }
-                        Button("Reference", systemImage: "number") { reference(issue, closes: false) }
-                        Button("Open on GitHub", systemImage: "safari") { NSWorkspace.shared.open(issue.htmlURL) }
+                        IssueFacts(issue: issue)
+                        HStack {
+                            if issue.isOpen {
+                                Button("Close with Next Commit", systemImage: "checkmark.circle") { reference(issue, closes: true) }
+                                    .prominentButton()
+                                    .help("Adds “Fixes #\(issue.number)” to the commit message")
+                            }
+                            Button("Reference", systemImage: "number") { reference(issue, closes: false) }
+                            Button("Open on GitHub", systemImage: "safari") { NSWorkspace.shared.open(issue.htmlURL) }
+                        }
                     }
-                    Divider()
-                    if let body = issue.body, !body.isEmpty {
-                        Text(markdown(body)).textSelection(.enabled)
-                    } else {
-                        Text("No description provided.").foregroundStyle(.secondary).italic()
+                    .padding(14)
+                    .modernCard(cornerRadius: 12)
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let body = issue.body, !body.isEmpty {
+                            Text(markdown(body)).textSelection(.enabled)
+                        } else {
+                            Text("No description provided.").foregroundStyle(.secondary).italic()
+                        }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .modernCard(cornerRadius: 12)
+
                     CommentsSection(model: model, number: issue.number)
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .background(Theme.canvas)
             .task(id: issue.number) { await model.loadComments(for: issue.number) }
         } else {
             ContentUnavailableView("Select an Issue", systemImage: "smallcircle.filled.circle")

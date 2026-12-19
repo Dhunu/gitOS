@@ -11,6 +11,7 @@ struct CloneSheet: View {
     @State private var parent: URL?
     @State private var cloning = false
     @State private var cloneError: String?
+    @State private var cloneHintIsOrgApproval = false
 
     private var account: Account? { app.account(id: accountID) }
 
@@ -59,11 +60,30 @@ struct CloneSheet: View {
                 Text(destinationText).lineLimit(1).truncationMode(.head).foregroundStyle(.secondary)
                 Button("Change…") { chooseParent() }
                 Spacer()
-                if let cloneError {
-                    Text(cloneError).foregroundStyle(Theme.removed).lineLimit(2).font(.caption)
-                }
             }
             .padding(.horizontal, 12).padding(.top, 10)
+
+            if let cloneError {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(Theme.removed)
+                        .font(.caption)
+                        .padding(.top, 2)
+                    Text(cloneError)
+                        .foregroundStyle(Theme.removed)
+                        .font(.caption)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if cloneHintIsOrgApproval, let url = app.gitHubConnectionURL {
+                        Button("Review Access…") { NSWorkspace.shared.open(url) }
+                            .font(.caption)
+                            .controlSize(.small)
+                    }
+                }
+                .padding(8)
+                .background(Theme.removed.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                .padding(.horizontal, 12).padding(.top, 6)
+            }
 
             HStack {
                 Button("Cancel") { dismiss() }
@@ -73,7 +93,7 @@ struct CloneSheet: View {
                 Button("Clone") { clone() }
                     .keyboardShortcut(.defaultAction)
                     .prominentButton()
-                    .disabled(chosenURL == nil || cloning)
+                    .disabled(chosenURL == nil || folderName.isEmpty || cloning)
             }
             .padding(12)
         }
@@ -104,21 +124,47 @@ struct CloneSheet: View {
         guard let url = chosenURL else { return }
         let destination = parent ?? app.suggestedCloneFolder(for: account)
         let name = folderName
+        guard !name.isEmpty else {
+            cloneError = "Couldn't determine a folder name from that URL."
+            return
+        }
         if FileManager.default.fileExists(atPath: destination.appendingPathComponent(name).path) {
             cloneError = "\(name) already exists in that folder."
             return
         }
         cloning = true
         cloneError = nil
+        cloneHintIsOrgApproval = false
+        let owner = Self.githubOwner(from: url)
         Task {
             do {
                 try await app.clone(url, into: destination, name: name, account: account)
                 dismiss()
+            } catch let failure as GitFailure {
+                if let account, let hint = failure.accountHint(login: account.login, owner: owner) {
+                    cloneError = hint
+                    cloneHintIsOrgApproval = hint.contains("approve GitOS")
+                } else {
+                    cloneError = failure.localizedDescription
+                }
             } catch {
                 cloneError = error.localizedDescription
             }
             cloning = false
         }
+    }
+
+    nonisolated static func githubOwner(from remoteURL: String) -> String? {
+        let trimmed = remoteURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("git@github.com:") {
+            let rest = trimmed.dropFirst("git@github.com:".count)
+            return rest.split(separator: "/").first.map(String.init)
+        }
+        if let url = URL(string: trimmed),
+           url.host?.lowercased() == "github.com" {
+            return url.pathComponents.dropFirst().first
+        }
+        return nil
     }
 }
 
@@ -143,8 +189,7 @@ struct AccountRepoPicker: View {
     }
 
     var body: some View {
-        TextField("Filter repositories", text: $search)
-            .textFieldStyle(.roundedBorder)
+        ModernSearchBar(prompt: "Filter repositories", text: $search)
             .padding(.horizontal, 12)
         List(filtered, selection: $selection) { repo in
             HStack {
@@ -182,9 +227,9 @@ struct AccountRepoPicker: View {
 
     private func load() async {
         selection = nil
+        loadError = nil
         guard let account, let token = SecretStore.shared.get(account.id.uuidString) else { repos = []; return }
         loading = true
-        loadError = nil
         defer { loading = false }
         do {
             repos = try await GitHubAPI(token: token).repositories()

@@ -201,11 +201,12 @@ extension View {
     }
 }
 
-/// A segmented control: the system one in the glass style, solid chips in the flat style.
+/// A segmented control: the system one in the glass style, animated sliding pill in the flat style.
 struct SegmentedControl<Value: Hashable>: View {
     let title: String
     @Binding var selection: Value
     let options: [(value: Value, label: String)]
+    @Namespace private var pill
 
     var body: some View {
         if Theme.isFlat {
@@ -214,21 +215,37 @@ struct SegmentedControl<Value: Hashable>: View {
                     ForEach(options.indices, id: \.self) { index in
                         let option = options[index]
                         let selected = option.value == selection
-                        Button { selection = option.value } label: {
+                        Button {
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.82)) {
+                                selection = option.value
+                            }
+                        } label: {
                             Text(option.label)
-                                .padding(.horizontal, 10)
-                                .frame(maxWidth: .infinity, minHeight: 22)
-                                .foregroundStyle(selected ? Theme.canvas : .primary)
-                                .background(selected ? Theme.accent : .clear, in: RoundedRectangle(cornerRadius: 7))
-                                .contentShape(RoundedRectangle(cornerRadius: 7))
+                                .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                                .padding(.horizontal, 11)
+                                .frame(maxWidth: .infinity, minHeight: 24)
+                                .foregroundStyle(selected ? .primary : .secondary)
+                                .background {
+                                    if selected {
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .fill(Theme.accent.opacity(0.22))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 8)
+                                                    .strokeBorder(Theme.accent.opacity(0.55), lineWidth: 1)
+                                            )
+                                            .shadow(color: Theme.accent.opacity(0.1), radius: 2, y: 1)
+                                            .matchedGeometryEffect(id: "segmentedPill", in: pill)
+                                    }
+                                }
+                                .contentShape(RoundedRectangle(cornerRadius: 8))
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
                 }
-                .padding(2)
-                .background(Theme.chip, in: RoundedRectangle(cornerRadius: 9))
-                .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.chipBorder) }
+                .padding(3)
+                .background(Theme.chip, in: RoundedRectangle(cornerRadius: 10))
+                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.chipBorder, lineWidth: 0.5) }
                 .fixedSize(horizontal: true, vertical: false)
             }
         } else {
@@ -245,6 +262,92 @@ extension View {
     /// flat style draws them in its own bar, because the system's sheet toolbar can't be made solid.
     func sheetActions<Confirm: View>(cancel: @escaping () -> Void, @ViewBuilder confirm: () -> Confirm) -> some View {
         modifier(SheetActions(cancel: cancel, confirm: confirm()))
+    }
+
+    /// Card styling with an optional sliding `matchedGeometryEffect` selection pill.
+    func modernCard(
+        isSelected: Bool = false,
+        isHovering: Bool = false,
+        cornerRadius: CGFloat = 11,
+        pillID: String? = nil,
+        namespace: Namespace.ID? = nil
+    ) -> some View {
+        modifier(ModernCardModifier(
+            isSelected: isSelected,
+            isHovering: isHovering,
+            cornerRadius: cornerRadius,
+            pillID: pillID,
+            namespace: namespace
+        ))
+    }
+}
+
+private struct ModernCardModifier: ViewModifier {
+    let isSelected: Bool
+    let isHovering: Bool
+    let cornerRadius: CGFloat
+    let pillID: String?
+    let namespace: Namespace.ID?
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                ZStack {
+                    if !isSelected {
+                        RoundedRectangle(cornerRadius: cornerRadius)
+                            .fill(isHovering ? Color.primary.opacity(0.055) : (Theme.isFlat ? Theme.chip.opacity(0.45) : Color.primary.opacity(0.02)))
+                    }
+                    if isSelected {
+                        let selectedShape = RoundedRectangle(cornerRadius: cornerRadius)
+                            .fill(Theme.accent.opacity(0.22))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: cornerRadius)
+                                    .strokeBorder(Theme.accent.opacity(0.6), lineWidth: 1.2)
+                            )
+                            .shadow(color: Theme.accent.opacity(0.14), radius: 4, y: 1)
+                        if let pillID, let namespace {
+                            selectedShape.matchedGeometryEffect(id: pillID, in: namespace)
+                        } else {
+                            selectedShape
+                        }
+                    }
+                }
+            }
+            .overlay {
+                if !isSelected {
+                    RoundedRectangle(cornerRadius: cornerRadius)
+                        .strokeBorder(Color.primary.opacity(isHovering ? 0.09 : 0.05), lineWidth: 0.5)
+                }
+            }
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius))
+    }
+}
+
+struct ModernSearchBar: View {
+    let prompt: String
+    @Binding var text: String
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+            TextField(prompt, text: $text)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Theme.isFlat ? Theme.chip : Color.primary.opacity(0.06),
+                    in: RoundedRectangle(cornerRadius: 9))
     }
 }
 
