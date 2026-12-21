@@ -4,6 +4,7 @@ struct HistoryView: View {
     @Bindable var model: RepoModel
     @State private var rebaseCommits: [Commit]?
     @State private var hoveredCommitID: Commit.ID?
+    @State private var listWidth: CGFloat = 0
     @Namespace private var commitSelectionPill
     @Environment(\.focusMode) private var focusMode
 
@@ -34,14 +35,18 @@ struct HistoryView: View {
     }
 
     private var commitList: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
+        // Scrolls sideways when a wide graph (busy repos reach dozens of lanes) or a long subject doesn't fit.
+        // One graph width for every row keeps the commit cards in a single column.
+        let graphLanes = model.graph.map(\.width).max() ?? 1
+        return ScrollView([.horizontal, .vertical]) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(model.commits.enumerated()), id: \.element.id) { index, commit in
                     let isSelected = model.selectedCommitID == commit.id
                     let isHovering = hoveredCommitID == commit.id
                     CommitRow(
                         commit: commit,
                         graph: index < model.graph.count ? model.graph[index] : nil,
+                        graphLanes: graphLanes,
                         isSelected: isSelected,
                         isHovering: isHovering,
                         selectionNamespace: commitSelectionPill
@@ -67,10 +72,11 @@ struct HistoryView: View {
                     }
                 }
             }
-            .frame(maxWidth: .infinity)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
+            .frame(minWidth: listWidth, alignment: .leading)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.canvas)
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -203,6 +209,7 @@ struct HistoryView: View {
 private struct CommitRow: View {
     let commit: Commit
     let graph: GraphRow?
+    let graphLanes: Int
     let isSelected: Bool
     let isHovering: Bool
     let selectionNamespace: Namespace.ID
@@ -210,10 +217,8 @@ private struct CommitRow: View {
     var body: some View {
         HStack(spacing: 8) {
             if let graph {
-                // Busy repos reach dozens of lanes; uncapped, the row outgrew the list and was cut off on both sides.
                 GraphCell(row: graph, isMerge: commit.parents.count > 1)
-                    .frame(maxWidth: GraphCell.laneWidth * 8, alignment: .leading)
-                    .clipped()
+                    .frame(width: CGFloat(max(graphLanes, 1)) * GraphCell.laneWidth, alignment: .leading)
             }
             details
                 .frame(maxWidth: .infinity, alignment: .leading)
