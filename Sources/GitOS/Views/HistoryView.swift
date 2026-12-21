@@ -5,6 +5,7 @@ struct HistoryView: View {
     @State private var rebaseCommits: [Commit]?
     @State private var hoveredCommitID: Commit.ID?
     @State private var listWidth: CGFloat = 0
+    @State private var listExpanded = false
     @Namespace private var commitSelectionPill
     @Environment(\.focusMode) private var focusMode
 
@@ -21,8 +22,10 @@ struct HistoryView: View {
                 commitList
             }
 
-            detail
-                .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+            if !listExpanded {
+                detail
+                    .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
         .sidebarInsetAsPadding()
         .sheet(item: Binding(
@@ -34,8 +37,11 @@ struct HistoryView: View {
         }
     }
 
+    private var showGraph: Bool { model.app.preferences.showCommitGraph }
+
     private var commitList: some View {
         // Scrolls sideways when a wide graph (busy repos reach dozens of lanes) or a long subject doesn't fit.
+        ScrollViewReader { proxy in
         ScrollView([.horizontal, .vertical]) {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(model.commits.enumerated()), id: \.element.id) { index, commit in
@@ -43,7 +49,8 @@ struct HistoryView: View {
                     let isHovering = hoveredCommitID == commit.id
                     CommitRow(
                         commit: commit,
-                        graph: index < model.graph.count ? model.graph[index] : nil,
+                        graph: showGraph && index < model.graph.count ? model.graph[index] : nil,
+                        minWidth: listWidth - 20,
                         isSelected: isSelected,
                         isHovering: isHovering,
                         selectionNamespace: commitSelectionPill
@@ -75,6 +82,10 @@ struct HistoryView: View {
         }
         // A two-axis ScrollView otherwise opens partway down the list.
         .defaultScrollAnchor(.topLeading)
+        .task(id: model.commits.first?.id) {
+            if let first = model.commits.first?.id { proxy.scrollTo(first, anchor: .topLeading) }
+        }
+        }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.canvas)
@@ -90,6 +101,14 @@ struct HistoryView: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(Color.primary.opacity(0.05), in: Capsule())
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) { listExpanded.toggle() }
+                } label: {
+                    Image(systemName: listExpanded
+                          ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                }
+                .buttonStyle(.borderless)
+                .help(listExpanded ? "Show the commit details again" : "Expand the history to the full width")
                 if model.hasMoreHistory {
                     Button("Load More") { Task { await model.loadMoreHistory() } }
                         .buttonStyle(.borderless)
@@ -105,7 +124,7 @@ struct HistoryView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(minWidth: 280, idealWidth: 360, maxWidth: 560)
+        .frame(minWidth: 280, idealWidth: 360, maxWidth: listExpanded ? .infinity : 560)
     }
 
     @ViewBuilder
@@ -208,6 +227,8 @@ struct HistoryView: View {
 private struct CommitRow: View {
     let commit: Commit
     let graph: GraphRow?
+    /// Width of the visible list; a card stretches to its edge, or past it when the subject is longer.
+    let minWidth: CGFloat
     let isSelected: Bool
     let isHovering: Bool
     let selectionNamespace: Namespace.ID
@@ -218,7 +239,7 @@ private struct CommitRow: View {
                 GraphCell(row: graph, isMerge: commit.parents.count > 1)
             }
             details
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(minWidth: max(0, minWidth - graphWidth - 20), alignment: .leading)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
                 .modernCard(
@@ -231,6 +252,11 @@ private struct CommitRow: View {
                 .padding(.vertical, 2.5)
         }
         .frame(height: 54)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var graphWidth: CGFloat {
+        graph.map { CGFloat(max($0.width, 1)) * GraphCell.laneWidth + 8 } ?? 0
     }
 
     private var details: some View {
