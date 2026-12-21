@@ -87,14 +87,21 @@ struct RecyclerList<Row: View>: NSViewRepresentable {
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             guard let parent else { return nil }
             let id = NSUserInterfaceItemIdentifier("RecyclerCell")
-            if let cell = tableView.makeView(withIdentifier: id, owner: nil) as? NSHostingView<Row> {
+            if let cell = tableView.makeView(withIdentifier: id, owner: nil) as? RecyclerCell<Row> {
                 cell.rootView = parent.row(row)
                 return cell
             }
-            let cell = NSHostingView(rootView: parent.row(row))
+            let cell = RecyclerCell(rootView: parent.row(row))
             cell.identifier = id
             cell.sizingOptions = []
             return cell
         }
+    }
+}
+
+/// SwiftUI's hosting view swallows scroll-wheel events, so hand them to the table's scroll view.
+private final class RecyclerCell<Content: View>: NSHostingView<Content> {
+    override func scrollWheel(with event: NSEvent) {
+        if let scroll = enclosingScrollView { scroll.scrollWheel(with: event) } else { super.scrollWheel(with: event) }
     }
 }
