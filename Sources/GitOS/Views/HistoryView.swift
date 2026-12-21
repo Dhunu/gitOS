@@ -3,9 +3,9 @@ import SwiftUI
 struct HistoryView: View {
     @Bindable var model: RepoModel
     @State private var rebaseCommits: [Commit]?
-    @State private var hoveredCommitID: Commit.ID?
+    @State private var contentWidth: CGFloat = 0
     @State private var listWidth: CGFloat = 0
-    @Namespace private var commitSelectionPill
+    @State private var listExpanded = false
     @Environment(\.focusMode) private var focusMode
 
     private var selectedCommit: Commit? {
@@ -21,8 +21,10 @@ struct HistoryView: View {
                 commitList
             }
 
-            detail
-                .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+            if !listExpanded {
+                detail
+                    .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
         .sidebarInsetAsPadding()
         .sheet(item: Binding(
@@ -34,49 +36,57 @@ struct HistoryView: View {
         }
     }
 
+    private var showGraph: Bool { model.app.preferences.showCommitGraph }
+
     private var commitList: some View {
-        // Scrolls sideways when a wide graph (busy repos reach dozens of lanes) or a long subject doesn't fit.
-        // One graph width for every row keeps the commit cards in a single column.
-        let graphLanes = model.graph.map(\.width).max() ?? 1
-        return ScrollView([.horizontal, .vertical]) {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(model.commits.enumerated()), id: \.element.id) { index, commit in
-                    let isSelected = model.selectedCommitID == commit.id
-                    let isHovering = hoveredCommitID == commit.id
-                    CommitRow(
-                        commit: commit,
-                        graph: index < model.graph.count ? model.graph[index] : nil,
-                        graphLanes: graphLanes,
-                        isSelected: isSelected,
-                        isHovering: isHovering,
-                        selectionNamespace: commitSelectionPill
-                    )
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
-                            model.selectedCommitID = commit.id
+        let commits = model.commits
+        let graph = model.graph
+        // Every row gets the widest row's width (measured once, not per row while scrolling), and the
+        // list scrolls sideways when that's wider than the pane. Rows are built lazily as they scroll in.
+        let rowWidth = max(contentWidth, listWidth) - 20
+        return ScrollViewReader { proxy in
+            ScrollView([.horizontal, .vertical]) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(commits.enumerated()), id: \.element.id) { index, commit in
+                        CommitRow(
+                            commit: commit,
+                            graph: showGraph && index < graph.count ? graph[index] : nil,
+                            isSelected: model.selectedCommitID == commit.id
+                        )
+                        .frame(width: max(rowWidth, 0))
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                                model.selectedCommitID = commit.id
+                            }
                         }
-                    }
-                    .onHover { hoveredCommitID = $0 ? commit.id : (hoveredCommitID == commit.id ? nil : hoveredCommitID) }
-                    .contextMenu {
-                        Button("Interactive Rebase from Here…") {
-                            if Licensing.shared.require(.rebase) { startRebase(from: commit) }
-                        }
-                        Divider()
-                        Button("Copy SHA") { copy(commit.sha) }
-                        if let web = model.primaryRemote?.webURL {
-                            Button("View on GitHub") {
-                                NSWorkspace.shared.open(web.appendingPathComponent("commit/\(commit.sha)"))
+                        .contextMenu {
+                            Button("Interactive Rebase from Here…") {
+                                if Licensing.shared.require(.rebase) { startRebase(from: commit) }
+                            }
+                            Divider()
+                            Button("Copy SHA") { copy(commit.sha) }
+                            if let web = model.primaryRemote?.webURL {
+                                Button("View on GitHub") {
+                                    NSWorkspace.shared.open(web.appendingPathComponent("commit/\(commit.sha)"))
+                                }
                             }
                         }
                     }
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .frame(minWidth: listWidth, alignment: .leading)
+            // A two-axis ScrollView otherwise opens partway down the list.
+            .defaultScrollAnchor(.topLeading)
+            .task(id: commits.first?.id) {
+                if let first = commits.first?.id { proxy.scrollTo(first, anchor: .topLeading) }
+            }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
+        .task(id: [AnyHashable(commits.count), commits.first?.id, showGraph]) {
+            contentWidth = CommitRow.widestRow(commits, graph: showGraph ? graph : [])
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.canvas)
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -91,6 +101,14 @@ struct HistoryView: View {
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .background(Color.primary.opacity(0.05), in: Capsule())
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) { listExpanded.toggle() }
+                } label: {
+                    Image(systemName: listExpanded
+                          ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                }
+                .buttonStyle(.borderless)
+                .help(listExpanded ? "Show the commit details again" : "Expand the history to the full width")
                 if model.hasMoreHistory {
                     Button("Load More") { Task { await model.loadMoreHistory() } }
                         .buttonStyle(.borderless)
@@ -106,7 +124,7 @@ struct HistoryView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .frame(minWidth: 280, idealWidth: 360, maxWidth: 560)
+        .frame(minWidth: 280, idealWidth: 360, maxWidth: listExpanded ? .infinity : 560)
     }
 
     @ViewBuilder
@@ -209,16 +227,13 @@ struct HistoryView: View {
 private struct CommitRow: View {
     let commit: Commit
     let graph: GraphRow?
-    let graphLanes: Int
     let isSelected: Bool
-    let isHovering: Bool
-    let selectionNamespace: Namespace.ID
+    @State private var isHovering = false
 
     var body: some View {
         HStack(spacing: 8) {
             if let graph {
                 GraphCell(row: graph, isMerge: commit.parents.count > 1)
-                    .frame(width: CGFloat(max(graphLanes, 1)) * GraphCell.laneWidth, alignment: .leading)
             }
             details
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -227,13 +242,31 @@ private struct CommitRow: View {
                 .modernCard(
                     isSelected: isSelected,
                     isHovering: isHovering,
-                    cornerRadius: 10,
-                    pillID: "commitPill",
-                    namespace: selectionNamespace
+                    cornerRadius: 10
                 )
                 .padding(.vertical, 2.5)
         }
         .frame(height: 54)
+        .onHover { isHovering = $0 }
+    }
+
+    /// Width the widest row needs to show its graph, ref pills and whole subject (measured, not rendered).
+    static func widestRow(_ commits: [Commit], graph: [GraphRow]) -> CGFloat {
+        let subjectFont = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+        let pillFont = NSFont.monospacedSystemFont(ofSize: NSFont.smallSystemFontSize - 1, weight: .medium)
+        func width(_ text: String, _ font: NSFont) -> CGFloat {
+            ceil((text as NSString).size(withAttributes: [.font: font]).width)
+        }
+        var widest: CGFloat = 0
+        for (index, commit) in commits.enumerated() {
+            var w = width(commit.subject, subjectFont)
+            for ref in commit.refs.prefix(3) {
+                w += width(ref.replacingOccurrences(of: "HEAD -> ", with: ""), pillFont) + 12 + 4
+            }
+            if index < graph.count { w += CGFloat(max(graph[index].width, 1)) * GraphCell.laneWidth + 8 }
+            widest = max(widest, w)
+        }
+        return widest + 20 + 20 + 8 // card padding, list padding, slack
     }
 
     private var details: some View {

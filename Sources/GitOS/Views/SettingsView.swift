@@ -47,6 +47,7 @@ private struct GeneralSettings: View {
                 Text("Glass uses macOS's translucent sidebar and toolbar. Flat uses solid panels, like the GitOS website.")
                     .font(.caption).foregroundStyle(.secondary)
                 ThemePicker(selection: $app.preferences.themeID)
+                Toggle("Show the commit graph in History", isOn: $app.preferences.showCommitGraph)
             }
 
             Section("Updates") {

@@ -74,6 +74,7 @@ struct Preferences: Codable, Equatable, Sendable {
     var sidebarGrouping: SidebarGrouping = .account
     var preferredEditorBundleID: String?
     var preferredTerminalBundleID: String?
+    var showCommitGraph = true
 
     init() {}
 
@@ -93,6 +94,7 @@ struct Preferences: Codable, Equatable, Sendable {
         sidebarGrouping = (try? c.decodeIfPresent(SidebarGrouping.self, forKey: .sidebarGrouping)) ?? d.sidebarGrouping
         preferredEditorBundleID = try c.decodeIfPresent(String.self, forKey: .preferredEditorBundleID)
         preferredTerminalBundleID = try c.decodeIfPresent(String.self, forKey: .preferredTerminalBundleID)
+        showCommitGraph = try c.decodeIfPresent(Bool.self, forKey: .showCommitGraph) ?? d.showCommitGraph
     }
 }
 
