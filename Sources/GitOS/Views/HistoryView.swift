@@ -4,6 +4,7 @@ struct HistoryView: View {
     @Bindable var model: RepoModel
     @State private var rebaseCommits: [Commit]?
     @State private var contentWidth: CGFloat = 0
+    @State private var listWidth: CGFloat = 0
     @State private var listExpanded = false
     @Environment(\.focusMode) private var focusMode
 
@@ -40,42 +41,49 @@ struct HistoryView: View {
     private var commitList: some View {
         let commits = model.commits
         let graph = model.graph
-        // Scrolls sideways when a wide graph (busy repos reach dozens of lanes) or a long subject doesn't fit.
-        return RecyclerList(
-            count: commits.count,
-            rowHeight: 54,
-            contentWidth: max(contentWidth, 200),
-            topID: commits.first?.id,
-            redrawKey: [AnyHashable(model.selectedCommitID), showGraph, model.app.preferences.themeID,
-                        model.app.preferences.windowStyle, commits.first?.id, contentWidth]
-        ) { index in
-            let commit = commits[index]
-            CommitRow(
-                commit: commit,
-                graph: showGraph && index < graph.count ? graph[index] : nil,
-                isSelected: model.selectedCommitID == commit.id
-            )
-            .padding(.horizontal, 10)
-            .contentShape(Rectangle())
-            .onTapGesture {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
-                    model.selectedCommitID = commit.id
-                }
-            }
-            .contextMenu {
-                Button("Interactive Rebase from Here…") {
-                    if Licensing.shared.require(.rebase) { startRebase(from: commit) }
-                }
-                Divider()
-                Button("Copy SHA") { copy(commit.sha) }
-                if let web = model.primaryRemote?.webURL {
-                    Button("View on GitHub") {
-                        NSWorkspace.shared.open(web.appendingPathComponent("commit/\(commit.sha)"))
+        // Every row gets the widest row's width (measured once, not per row while scrolling), and the
+        // list scrolls sideways when that's wider than the pane. Rows are built lazily as they scroll in.
+        let rowWidth = max(contentWidth, listWidth) - 20
+        return ScrollViewReader { proxy in
+            ScrollView([.horizontal, .vertical]) {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(commits.enumerated()), id: \.element.id) { index, commit in
+                        CommitRow(
+                            commit: commit,
+                            graph: showGraph && index < graph.count ? graph[index] : nil,
+                            isSelected: model.selectedCommitID == commit.id
+                        )
+                        .frame(width: max(rowWidth, 0))
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                                model.selectedCommitID = commit.id
+                            }
+                        }
+                        .contextMenu {
+                            Button("Interactive Rebase from Here…") {
+                                if Licensing.shared.require(.rebase) { startRebase(from: commit) }
+                            }
+                            Divider()
+                            Button("Copy SHA") { copy(commit.sha) }
+                            if let web = model.primaryRemote?.webURL {
+                                Button("View on GitHub") {
+                                    NSWorkspace.shared.open(web.appendingPathComponent("commit/\(commit.sha)"))
+                                }
+                            }
+                        }
                     }
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
             }
-            .id(commit.id) // A recycled cell must not keep the previous commit's hover state.
+            // A two-axis ScrollView otherwise opens partway down the list.
+            .defaultScrollAnchor(.topLeading)
+            .task(id: commits.first?.id) {
+                if let first = commits.first?.id { proxy.scrollTo(first, anchor: .topLeading) }
+            }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
         .task(id: [AnyHashable(commits.count), commits.first?.id, showGraph]) {
             contentWidth = CommitRow.widestRow(commits, graph: showGraph ? graph : [])
         }
