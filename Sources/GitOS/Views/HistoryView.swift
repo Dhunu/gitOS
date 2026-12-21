@@ -36,9 +36,7 @@ struct HistoryView: View {
 
     private var commitList: some View {
         // Scrolls sideways when a wide graph (busy repos reach dozens of lanes) or a long subject doesn't fit.
-        // One graph width for every row keeps the commit cards in a single column.
-        let graphLanes = model.graph.map(\.width).max() ?? 1
-        return ScrollView([.horizontal, .vertical]) {
+        ScrollView([.horizontal, .vertical]) {
             LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(model.commits.enumerated()), id: \.element.id) { index, commit in
                     let isSelected = model.selectedCommitID == commit.id
@@ -46,7 +44,6 @@ struct HistoryView: View {
                     CommitRow(
                         commit: commit,
                         graph: index < model.graph.count ? model.graph[index] : nil,
-                        graphLanes: graphLanes,
                         isSelected: isSelected,
                         isHovering: isHovering,
                         selectionNamespace: commitSelectionPill
@@ -76,6 +73,8 @@ struct HistoryView: View {
             .padding(.vertical, 6)
             .frame(minWidth: listWidth, alignment: .leading)
         }
+        // A two-axis ScrollView otherwise opens partway down the list.
+        .defaultScrollAnchor(.topLeading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.canvas)
@@ -209,7 +208,6 @@ struct HistoryView: View {
 private struct CommitRow: View {
     let commit: Commit
     let graph: GraphRow?
-    let graphLanes: Int
     let isSelected: Bool
     let isHovering: Bool
     let selectionNamespace: Namespace.ID
@@ -218,7 +216,6 @@ private struct CommitRow: View {
         HStack(spacing: 8) {
             if let graph {
                 GraphCell(row: graph, isMerge: commit.parents.count > 1)
-                    .frame(width: CGFloat(max(graphLanes, 1)) * GraphCell.laneWidth, alignment: .leading)
             }
             details
                 .frame(maxWidth: .infinity, alignment: .leading)
