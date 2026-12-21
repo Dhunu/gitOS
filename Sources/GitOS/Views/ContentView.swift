@@ -107,14 +107,11 @@ struct ContentView: View {
 /// The flat style draws its own header in place of the glass toolbar. The toolbar itself stays,
 /// empty and transparent, because hiding it also hides the window's traffic lights.
 private struct FlatWindowChrome: ViewModifier {
+    // Same modifiers in both styles so a style change doesn't rebuild the window (see FlatControls).
     func body(content: Content) -> some View {
-        if Theme.isFlat {
-            content
-                .toolbar(removing: .title)
-                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
-        } else {
-            content
-        }
+        content
+            .toolbar(removing: Theme.isFlat ? .title : nil)
+            .toolbarBackgroundVisibility(Theme.isFlat ? .hidden : .automatic, for: .windowToolbar)
     }
 }
 

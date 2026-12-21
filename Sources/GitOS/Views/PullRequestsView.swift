@@ -48,7 +48,7 @@ struct PullRequestsView: View {
                 TriageList(model: model, selection: $selection)
             } else {
                 ScrollView {
-                    VStack(spacing: 5) {
+                    LazyVStack(spacing: 5) {
                         ForEach(shown) { pr in
                             let isSelected = selection == pr.number
                             let isHovering = hoveredPR == pr.number

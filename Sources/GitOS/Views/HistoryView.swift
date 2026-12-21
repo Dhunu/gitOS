@@ -35,7 +35,7 @@ struct HistoryView: View {
 
     private var commitList: some View {
         ScrollView {
-            VStack(spacing: 0) {
+            LazyVStack(spacing: 0) {
                 ForEach(Array(model.commits.enumerated()), id: \.element.id) { index, commit in
                     let isSelected = model.selectedCommitID == commit.id
                     let isHovering = hoveredCommitID == commit.id
@@ -210,9 +210,13 @@ private struct CommitRow: View {
     var body: some View {
         HStack(spacing: 8) {
             if let graph {
+                // Busy repos reach dozens of lanes; uncapped, the row outgrew the list and was cut off on both sides.
                 GraphCell(row: graph, isMerge: commit.parents.count > 1)
+                    .frame(maxWidth: GraphCell.laneWidth * 8, alignment: .leading)
+                    .clipped()
             }
             details
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
                 .modernCard(
