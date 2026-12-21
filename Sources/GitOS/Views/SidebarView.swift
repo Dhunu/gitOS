@@ -117,8 +117,14 @@ struct SidebarView: View {
         HStack(spacing: 10) {
             GitOSMark(size: 22)
                 .tourStop(.finish)
-            Text("GitOS")
-                .font(.system(size: 20, weight: .bold, design: .rounded))
+            // A narrow sidebar wrapped the title one letter per line; drop it there instead.
+            ViewThatFits(in: .horizontal) {
+                Text("GitOS")
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+                    .fixedSize()
+                Color.clear.frame(width: 0, height: 0)
+            }
             Spacer()
             headerActionButtons
             addMenu
