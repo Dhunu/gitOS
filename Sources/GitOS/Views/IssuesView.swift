@@ -49,7 +49,7 @@ struct IssuesView: View {
 
     private var list: some View {
         ScrollView {
-            VStack(spacing: 5) {
+            LazyVStack(spacing: 5) {
                 ForEach(filtered) { issue in
                     let isSelected = selection == issue.number
                     let isHovering = hoveredIssue == issue.number

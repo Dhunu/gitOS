@@ -35,7 +35,7 @@ struct HistoryView: View {
 
     private var commitList: some View {
         ScrollView {
-            VStack(spacing: 0) {
+            LazyVStack(spacing: 0) {
                 ForEach(Array(model.commits.enumerated()), id: \.element.id) { index, commit in
                     let isSelected = model.selectedCommitID == commit.id
                     let isHovering = hoveredCommitID == commit.id

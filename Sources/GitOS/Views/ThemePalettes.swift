@@ -164,16 +164,34 @@ private struct ThemedWindow: ViewModifier {
 
 /// The flat style replaces macOS 26's glass buttons and menu buttons everywhere at once: views that
 /// don't pick a style themselves inherit these, sheets included. Explicit `.borderless` and `.plain` stay.
+/// The modifiers are the same in both styles, only their values change: an if/else here swapped the
+/// whole window's view tree on every style change, and rebuilding it all at once crashed the app.
 private struct FlatControls: ViewModifier {
     func body(content: Content) -> some View {
+        content
+            .buttonStyle(ThemedButtonStyle())
+            .menuStyle(ThemedMenuStyle())
+            // Forms and lists show the solid panel behind them instead of the system's grey.
+            .scrollContentBackground(Theme.isFlat ? .hidden : .automatic)
+    }
+}
+
+private struct ThemedButtonStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
         if Theme.isFlat {
-            content
-                .buttonStyle(ChipButtonStyle())
-                .menuStyle(.button)
-                // Forms and lists show the solid panel behind them instead of the system's grey.
-                .scrollContentBackground(.hidden)
+            Button(configuration).buttonStyle(ChipButtonStyle())
         } else {
-            content
+            Button(configuration).buttonStyle(.automatic)
+        }
+    }
+}
+
+private struct ThemedMenuStyle: MenuStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        if Theme.isFlat {
+            Menu(configuration).menuStyle(.button)
+        } else {
+            Menu(configuration).menuStyle(.automatic)
         }
     }
 }
